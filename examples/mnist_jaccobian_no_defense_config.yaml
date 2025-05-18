@@ -1,0 +1,110 @@
+experiment_name: "MNIST_Jacobian_NoDefense_Test"
+device: "cuda"  # Optional: 'cuda', 'cpu', oder spezifisch 'cuda:0'. Wenn nicht gesetzt, wird automatisch gewählt.
+
+# ------------------- Target Model Parameters -------------------
+target_model_params:
+  model_name: "mnist_model"    # Name aus der Model-Registry
+  module: "models.mnist_model"
+  class_name: "MNISTModel"
+  args:
+    input_shape: [1, 32, 32]   # MNIST-Bilder werden oft auf 32x32 resized
+    num_classes: 10
+    # model_path: "./pretrained_models/mnist_target.pth" # Optional: Pfad zu vortrainierten Gewichten
+  train_new: true              # true: Modell neu trainieren; false: versuchen von model_filename zu laden
+  training_epochs: 5           # Anzahl Epochen, falls train_new true ist
+  model_filename: "target_mnist_cnn.pth" # Dateiname zum Speichern/Laden im experiment_dir/models
+  verbose: 1                   # Verbosity beim Training
+
+# ------------------- Data Parameters -------------------
+data_params:
+  dataset_type: "mnist_dataset" # Name aus der Dataset-Registry
+  module: "data.mnist_dataset"
+  class_name: "MNISTDataset"
+  data_path: "./data"            # Pfad, wo MNIST Daten liegen oder hingeladen werden
+  args:
+    validation_split: 0.1
+    download: true             # true: MNIST herunterladen, falls nicht vorhanden
+    normalize: true
+    resize: true
+    target_size: [32, 32]
+  batch_size: 64
+  initial_seed_size: 500       # Größe des initialen Seed-Datensatzes für den Angriff
+
+# ------------------- Attack Parameters -------------------
+attack_params:
+  attack_type: "jacobian_based_attack" # Name aus der Attack-Registry
+  module: "attacks.whitebox.jacobian_based_attack"
+  class_name: "JacobianBasedAttack"
+  attack_name: "JacobianAttackOnMNIST" # Benutzerdefinierter Name für diesen spezifischen Angriffslauf
+  
+  substitute_model_params: # Parameter für das zu trainierende Ersatzmodell (Stolen Model)
+    model_name: "mnist_model" # Kann dasselbe Modell wie das Target sein oder ein anderes
+    module: "models.mnist_model" 
+    class_name: "MNISTModel"
+    args:
+      input_shape: [1, 32, 32]
+      num_classes: 10
+      # device wird vom ExperimentRunner/AttackFactory gesetzt
+
+  args: # Spezifische Argumente für den JacobianBasedAttack
+    # Diese Argumente müssen mit den __init__ Parametern von JacobianBasedAttack übereinstimmen
+    # (abgesehen von target_model, substitute_model_class, substitute_model_args, etc., die von der Factory gehandhabt werden)
+    fgsm_epsilon: 0.1          # Beispiel: Epsilon für FGSM-ähnliche Schritte im Angriff
+    epochs_substitute: 10      # Epochen zum Trainieren des Ersatzmodells
+    lr_substitute: 0.001       # Lernrate für das Ersatzmodell
+    # kwargs aus BaseAttack (optional)
+    store_query_history: true
+    # max_query_history: 5000
+
+  distributed_attack_manager: # Konfiguration für verteilten Angriff (optional)
+    num_clients: 1             # Für einen nicht-verteilten Lauf auf 1 setzen
+    # coordination_strategy: "round_robin" # Standard, wenn nicht angegeben
+
+# ------------------- Defense Parameters -------------------
+defense_params:
+  enabled: false # Keine Verteidigung aktiv
+  # Wenn enabled: true, dann weitere Parameter hier:
+  defense_type: "prada_defense"
+  module: "defenses.prada_defense"
+  class_name: "PradaDefense"
+  # args:
+  #   threshold: 0.7
+  #   window_size: 100
+
+# ------------------- Experiment Phases -------------------
+phases:
+  attack:
+    type: "attack" # Typ der Phase, verweist auf die Phasenklasse
+    enabled: true
+    evaluate: true # Ob nach der Attack-Phase eine Evaluation des gestohlenen Modells erfolgen soll
+  
+  # Beispiel für eine benign simulation phase (optional)
+  benign_traffic:
+    type: "benign_simulation"
+    enabled: true
+    num_clients: 2
+    num_fixed_queries: 1000 # Oder num_queries_ratio_to_attack: 0.5
+    coordination_strategy: "round_robin"
+
+# ------------------- Visualization Parameters -------------------
+visualization:
+  enabled: true # Globale Aktivierung der Visualisierung
+  # Konfiguration für spezifische Visualizer (optional, Defaults werden verwendet, wenn nicht angegeben)
+  attack_visualizer:
+    type: "attack_visualizer" # Muss in der visualizer_registry registriert sein
+    args:
+      max_plot_queries_umap: 500
+      max_plot_benign_queries_umap: 500
+      umap_gif_frame_interval: 100
+      max_plot_queries_gif: 200
+      max_plot_benign_queries_gif: 200
+  model_comparison_visualizer:
+    type: "model_comparison_visualizer"
+    args:
+      # z.B. figsize: [12, 10] für bestimmte Plots
+  # defense_visualizer: # Würde hier konfiguriert, wenn eine Verteidigung aktiv wäre
+  #   type: "detection_visualizer"
+  #   args: {}
+
+# ------------------- Export Parameters -------------------
+export_formats: ["json", "csv", "markdown"] # Formate für den Ergebnisexport

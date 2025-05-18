@@ -1,0 +1,751 @@
+"""
+Attack visualizer module.
+
+This module provides visualization tools for model stealing attack processes and results.
+"""
+
+import os
+import logging
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+from typing import Dict, List, Optional, Tuple, Any
+from sklearn.decomposition import PCA
+import matplotlib.animation as animation
+import umap
+from torch.utils.data import DataLoader
+
+from visualization.interfaces.base_visualizer import BaseVisualizer
+from core.registry import visualizer_registry
+from models.interfaces.model_interface import ModelInterface
+from attacks.interfaces.attack_interface import AttackInterface
+
+logger = logging.getLogger(__name__)
+
+@visualizer_registry.register('attack_visualizer')
+class AttackVisualizer(BaseVisualizer):
+    """
+    Visualizer for model stealing attack processes and results.
+    
+    This class provides methods for visualizing attack processes,
+    including query distributions, adversarial examples, and decision boundaries.
+    """
+    
+    def __init__(self, output_dir: str = './visualizations', **kwargs):
+        """
+        Initialize the attack visualizer.
+        
+        Args:
+            output_dir: Directory for saving visualizations
+            **kwargs: Additional keyword arguments
+        """
+        super().__init__(output_dir=output_dir, **kwargs)
+        logger.info(f"Initialized AttackVisualizer")
+
+    def _extract_individual_queries_from_history(self, query_history: List[Dict[str, Any]]) -> List[torch.Tensor]:
+        """
+        Extracts all individual input samples from a query history where entries might be batches.
+        Returns a list of individual sample tensors (on CPU).
+        """
+        individual_samples = []
+        if not query_history:
+            return individual_samples
+            
+        for query_entry in query_history:
+            batch_inputs_tensor = query_entry.get('inputs')
+            if batch_inputs_tensor is not None and isinstance(batch_inputs_tensor, torch.Tensor):
+                for i in range(batch_inputs_tensor.shape[0]):
+                    individual_samples.append(batch_inputs_tensor[i].cpu().clone()) 
+        return individual_samples
+
+    def plot_query_distribution(
+        self, 
+        attack: AttackInterface, 
+        data_name: str, 
+        filename: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """
+        Visualize the distribution of queries during an attack.
+        
+        Args:
+            attack: Attack instance with query history
+            data_name: Name of the dataset (e.g., 'MNIST')
+            filename: Name of the output file (without path)
+            **kwargs: Additional keyword arguments for plotting
+            
+        Returns:
+            Path to the saved visualization
+        """
+        query_history = attack.get_query_history()
+        stolen_model = attack.get_stolen_model()
+        attack_name = attack.get_attack_info().get('attack_name')
+
+        if not query_history:
+            raise ValueError(f"No query history for attack '{attack_name}' found.")
+        if stolen_model is None:
+            raise ValueError(f"No stolen model for attack '{attack_name}' found.")
+
+        all_individual_queries = self._extract_individual_queries_from_history(query_history)
+        
+        if not all_individual_queries:
+            raise ValueError(f"No individual queries found in query history for attack '{attack_name}'.")
+
+        if data_name.upper() == 'MNIST':
+            return self._plot_mnist_queries(all_individual_queries, stolen_model, attack_name, filename, **kwargs)
+        else:
+            return self._plot_query_pca(all_individual_queries, attack_name, filename, **kwargs)
+
+    def _plot_mnist_queries(
+        self, 
+        adv_examples_list: List[torch.Tensor], 
+        stolen_model: ModelInterface, 
+        attack_name: str, 
+        filename: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """
+        Visualize MNIST adversarial examples with predictions.
+        
+        Args:
+            adv_examples_list: List of adversarial example images
+            stolen_model: Stolen model
+            attack_name: Name of the attack
+            filename: Name of the output file (without path)
+            **kwargs: Additional keyword arguments for plotting
+            
+        Returns:
+            Path to the saved visualization
+        """
+        num_images_to_plot = min(25, len(adv_examples_list))
+        if num_images_to_plot == 0:
+            raise ValueError(f"No images to plot for attack '{attack_name}'.")
+        
+        selected_adv_examples_single = adv_examples_list[-num_images_to_plot:]
+
+        selected_substitute_predictions = []
+        model_device = getattr(stolen_model, 'device', torch.device('cpu'))
+        for single_img_tensor_chw in selected_adv_examples_single:
+            img_for_pred = single_img_tensor_chw.unsqueeze(0).to(model_device)
+            with torch.no_grad():
+                pred_labels, _ = stolen_model.predict(img_for_pred)
+            selected_substitute_predictions.append(pred_labels[0])
+
+        fig, axes = plt.subplots(5, 5, figsize=kwargs.get('figsize', (10, 10)))
+        axes = axes.flatten()
+        
+        for i, img_tensor_chw in enumerate(selected_adv_examples_single):
+            img_cpu = img_tensor_chw.cpu()
+            if img_cpu.shape[0] == 1: 
+                img_display = img_cpu.squeeze(0)
+            elif img_cpu.ndim == 2:
+                img_display = img_cpu
+            else: 
+                raise ValueError(f"Unexpected image shape: {img_cpu.shape}. Expected (C,H,W) or (H,W).")
+                
+            try: 
+                axes[i].imshow(self.to_numpy(img_display), cmap='gray')
+            except Exception as e_imshow:
+                raise ValueError(f"Error displaying image: {e_imshow}. Image shape: {img_display.shape}")
+            
+            axes[i].axis('off')
+            axes[i].set_title(f'Pred: {selected_substitute_predictions[i].item()}')
+        
+        for i in range(num_images_to_plot, 25): axes[i].axis('off')
+        plt.suptitle(f'Examples for queries from {attack_name} (max. {num_images_to_plot})', fontsize=16)
+        plt.tight_layout(rect=[0, 0.03, 1, 0.95])
+        
+        return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_queried_mnist_examples.png')
+
+    def _plot_query_pca(
+        self, 
+        inputs_list: List[torch.Tensor], 
+        attack_name: str, 
+        filename: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """
+        Visualize query distribution using PCA.
+        
+        Args:
+            inputs_list: List of queries
+            attack_name: Name of the attack
+            filename: Name of the output file (without path)
+            **kwargs: Additional keyword arguments for plotting
+            
+        Returns:
+            Path to the saved visualization
+        """
+        if not inputs_list:
+            raise ValueError(f"No inputs found for PCA plot of attack '{attack_name}'.")
+
+        flattened_inputs = [self.to_numpy(s).flatten() for s in inputs_list]
+        X = np.vstack(flattened_inputs)
+        
+        if X.shape[0] < 2 or X.shape[1] < 2:
+            raise ValueError(f"Not enough data for PCA plot. Shape: {X.shape}.")
+
+        pca = PCA(n_components=2)
+        try: 
+            X_pca = pca.fit_transform(X)
+        except Exception as e_pca:
+            raise ValueError(f"Error during PCA fitting: {e_pca}. Data shape: {X.shape}.")
+
+        fig, ax = plt.subplots(figsize=kwargs.get('figsize', (10, 8)))
+        ax.scatter(X_pca[:, 0], X_pca[:, 1], alpha=0.5)
+        ax.set_title(f'PCA of queries for {attack_name} ({len(inputs_list)} samples)')
+        ax.set_xlabel(f'PC1 ({pca.explained_variance_ratio_[0]:.2%} Var.)')
+        ax.set_ylabel(f'PC2 ({pca.explained_variance_ratio_[1]:.2%} Var.)')
+        ax.grid(True, linestyle='--', alpha=0.7)
+        
+        return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_query_pca.png')
+    
+    def plot_decision_boundary_with_queries(
+        self,
+        model: ModelInterface,
+        attack: AttackInterface,
+        test_loader: DataLoader, 
+        data_name: str,
+        benign_queries_tensor: Optional[torch.Tensor] = None, 
+        max_reference_samples: Optional[int] = 1000,
+        max_plot_queries: Optional[int] = None,
+        max_plot_benign_queries: Optional[int] = None,
+        filename: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """
+        Visualize the decision boundary of a model with attack queries and benign queries.
+        Args:
+            model: Model instance
+            attack: Attack instance
+            test_loader: DataLoader for reference data
+            data_name: Name of the dataset (e.g., 'MNIST')
+            benign_queries_tensor: Tensor of benign queries
+            max_reference_samples: Maximum number of reference samples to use
+            max_plot_queries: Maximum number of attack queries to plot
+            max_plot_benign_queries: Maximum number of benign queries to plot
+            filename: Name of the output file (without path)
+            **kwargs: Additional keyword arguments for plotting
+        Returns:
+            Path to the saved visualization
+        """
+        logger.info(f"Start plot_decision_boundary_with_queries for {attack.attack_name} on {data_name}")
+        
+        # Prepare data
+        plot_data = self._prepare_visualization_data(
+            model=model,
+            attack=attack,
+            test_loader=test_loader,
+            benign_queries_tensor=benign_queries_tensor,
+            max_reference_samples=max_reference_samples,
+            max_plot_queries=max_plot_queries,
+            max_plot_benign_queries=max_plot_benign_queries
+        )
+        
+        reference_X_flat = plot_data['reference_X_flat']
+        reference_y_pred = plot_data['reference_y_pred']
+        queries_X_flat = plot_data['queries_X_flat']
+        benign_queries_X_flat = plot_data['benign_queries_X_flat'] 
+        
+        attack_name = attack.get_attack_info().get('attack_name')
+        n_features = reference_X_flat.shape[1]
+
+        pca_fit_data_parts = [reference_X_flat]
+        if benign_queries_X_flat.shape[0] > 0:
+            pca_fit_data_parts.append(benign_queries_X_flat)
+        
+        if len(pca_fit_data_parts) > 1:
+            pca_fit_data = np.vstack(pca_fit_data_parts)
+        elif len(pca_fit_data_parts) == 1:
+            pca_fit_data = pca_fit_data_parts[0]
+        else:
+            logger.warning("No data for PCA fit available in plot_decision_boundary_with_queries.")
+            pca_fit_data = np.array([]).reshape(0, n_features)
+
+
+        # Dimensionality reduction
+        if n_features > 2 and pca_fit_data.shape[0] > 1: 
+            logger.info(f"Applying PCA to {pca_fit_data.shape[0]} samples for decision boundary plot.")
+            pca = PCA(n_components=2, copy=True)
+            pca.fit(pca_fit_data)
+            
+            reference_X_2d = pca.transform(reference_X_flat)
+            queries_X_2d = pca.transform(queries_X_flat) if queries_X_flat.shape[0] > 0 else np.array([]).reshape(0, 2)
+            benign_queries_X_2d = pca.transform(benign_queries_X_flat) if benign_queries_X_flat.shape[0] > 0 else np.array([]).reshape(0, 2)
+            
+            x_label = f'PC1 ({pca.explained_variance_ratio_[0]:.2%} Var)'
+            y_label = f'PC2 ({pca.explained_variance_ratio_[1]:.2%} Var)'
+            
+            x_min, x_max = reference_X_2d[:, 0].min() - 1, reference_X_2d[:, 0].max() + 1
+            y_min, y_max = reference_X_2d[:, 1].min() - 1, reference_X_2d[:, 1].max() + 1
+            h = kwargs.get('mesh_step_size', 0.1) 
+            xx, yy = np.meshgrid(np.arange(x_min, x_max, h), np.arange(y_min, y_max, h))
+            mesh_points_2d = np.c_[xx.ravel(), yy.ravel()]
+            
+            
+            try:
+                mesh_points_original_space = pca.inverse_transform(mesh_points_2d)
+            except Exception as e: 
+                logger.error(f"PCA inverse_transform failed: {e}. Decision Boundary may not be plotted.")
+                mesh_points_original_space = None
+        elif n_features == 2:
+            reference_X_2d = reference_X_flat
+            queries_X_2d = queries_X_flat
+            benign_queries_X_2d = benign_queries_X_flat
+            x_label, y_label = 'Feature 1', 'Feature 2'
+            
+            x_min, x_max = reference_X_2d[:, 0].min() - 1, reference_X_2d[:, 0].max() + 1
+            y_min, y_max = reference_X_2d[:, 1].min() - 1, reference_X_2d[:, 1].max() + 1
+            h = kwargs.get('mesh_step_size', 0.1)
+            xx, yy = np.meshgrid(np.arange(x_min, x_max, h), np.arange(y_min, y_max, h))
+            mesh_points_original_space = np.c_[xx.ravel(), yy.ravel()]
+        else: 
+            logger.warning(f"Cannot plot 2D decision boundary for data with {n_features} features or too few PCA fit samples. Skipping boundary, plotting points only.")
+            reference_X_2d = reference_X_flat[:, :2] if n_features > 1 else np.hstack((reference_X_flat, np.zeros_like(reference_X_flat)))
+            queries_X_2d = queries_X_flat[:, :2] if queries_X_flat.shape[0] > 0 and n_features > 1 else (np.hstack((queries_X_flat, np.zeros_like(queries_X_flat))) if queries_X_flat.shape[0] > 0 else np.array([]).reshape(0,2))
+            benign_queries_X_2d = benign_queries_X_flat[:, :2] if benign_queries_X_flat.shape[0] > 0 and n_features > 1 else (np.hstack((benign_queries_X_flat, np.zeros_like(benign_queries_X_flat))) if benign_queries_X_flat.shape[0] > 0 else np.array([]).reshape(0,2))
+            x_label, y_label = (f'Feature 1 (Original)' if n_features >=1 else 'Dim 1'), (f'Feature 2 (Original)' if n_features >=2 else ('Dummy Dim 2' if n_features==1 else 'Dim 2'))
+            mesh_points_original_space = None 
+
+        fig, ax = plt.subplots(figsize=kwargs.get('figsize', (12, 10)))
+
+        # Plot decision boundary
+        if mesh_points_original_space is not None:
+            # Reshape mesh_points_original_space to match model's expected input_shape (N, C, H, W) or (N, D)
+            # This part is tricky and depends on the model. We need the original shape.
+            # Annahme: model.get_model_info()['input_shape'] gibt (C,H,W) oder (D)
+            model_input_shape_info = model.get_model_info().get('input_shape')
+            if model_input_shape_info and len(model_input_shape_info) > 1: 
+                try:
+                    reshaped_mesh_points = mesh_points_original_space.reshape(mesh_points_original_space.shape[0], *model_input_shape_info)
+                except ValueError as e:
+                    logger.error(f"Could not reshape mesh points to {model_input_shape_info} for model prediction: {e}. Skipping Decision Boundary.")
+                    reshaped_mesh_points = None
+            else: # Tabular data
+                reshaped_mesh_points = mesh_points_original_space
+
+            if reshaped_mesh_points is not None:
+                Z_pred = self._get_predictions(model, reshaped_mesh_points) # Expects (N, ...)
+                Z_pred = Z_pred.reshape(xx.shape)
+                ax.contourf(xx, yy, Z_pred, cmap=plt.cm.Paired, alpha=0.6, levels=np.arange(Z_pred.max() + 2) - 0.5)
+
+        # Plot reference data
+        ax.scatter(reference_X_2d[:, 0], reference_X_2d[:, 1], c=reference_y_pred,
+                   cmap=plt.cm.Paired, marker='.', alpha=0.5, label='Reference (Model Pred)', edgecolor='k', s=20, zorder=2)
+        
+        if queries_X_2d.shape[0] > 0:
+            ax.scatter(queries_X_2d[:, 0], queries_X_2d[:, 1], c='black', marker='x', alpha=0.8, label='Attack Queries', s=60, zorder=3)
+        
+        if benign_queries_X_2d.shape[0] > 0:
+            ax.scatter(benign_queries_X_2d[:, 0], benign_queries_X_2d[:, 1], c='grey', marker='o', alpha=0.6, label='Benign Queries', edgecolor='k', s=30, zorder=1)
+        
+        ax.set_xlabel(x_label)
+        ax.set_ylabel(y_label)
+        title = f'Decision Boundary ({data_name}) & {attack_name} Queries'
+        if benign_queries_tensor is not None and benign_queries_tensor.shape[0] > 0 : title += ' + Benign'
+        ax.set_title(title)
+        ax.legend()
+        ax.grid(True, linestyle='--', alpha=0.5)
+        
+        if filename is None:
+            filename = f'{attack_name.replace(" ", "_").lower()}_{data_name.lower()}_decision_boundary_pca.png'
+        
+        return self.save_plot(fig, filename)
+
+    def _extract_reference_data(self, test_loader: DataLoader, max_samples: Optional[int]) -> Tuple[np.ndarray, np.ndarray]:
+        """Extracts data and true labels from DataLoader, limited by max_samples. Returns CPU numpy arrays."""
+        X_list, y_list = [], []
+        count = 0
+        logger.debug(f"Extracting reference data from DataLoader (max {max_samples} samples)...")
+        with torch.no_grad():
+            for data, target in test_loader:  
+                data_np = self.to_numpy(data)  
+                target_np = self.to_numpy(target)
+                
+                num_to_take = data_np.shape[0]
+                if max_samples is not None:
+                    num_to_take = min(data_np.shape[0], max_samples - count)
+                
+                if num_to_take <= 0: break
+                
+                X_list.append(data_np[:num_to_take])
+                y_list.append(target_np[:num_to_take])
+                count += num_to_take
+        
+        if not X_list: 
+            raise ValueError("No data extracted from DataLoader.")
+        
+        ref_X = np.concatenate(X_list, axis=0)
+        ref_y = np.concatenate(y_list, axis=0).ravel()
+        logger.debug(f"{ref_X.shape[0]} reference samples extracted.")
+        return ref_X, ref_y
+
+
+    def _prepare_visualization_data(
+        self,
+        model: ModelInterface,
+        attack: AttackInterface,
+        test_loader: DataLoader,
+        benign_queries_tensor: Optional[torch.Tensor] = None,
+        max_reference_samples: Optional[int] = 1000,
+        max_plot_queries: Optional[int] = None,
+        max_plot_benign_queries: Optional[int] = None
+    ) -> Dict[str, np.ndarray]:
+        """
+        Prepares all data needed for PCA and UMAP visualizations.
+        Limits the number of attack and benign queries included for UMAP fitting and plotting.
+        """
+        logger.debug(f"Starting _prepare_visualization_data: max_ref={max_reference_samples}, max_attack={max_plot_queries}, max_benign={max_plot_benign_queries}")
+
+        reference_X_tensor_cpu, reference_y_true_tensor_cpu = self._extract_data_and_labels(
+            test_loader, max_samples=max_reference_samples
+        )
+        reference_X_orig_shape = self.to_numpy(reference_X_tensor_cpu)
+        reference_y_true = self.to_numpy(reference_y_true_tensor_cpu)
+        reference_X_flat = reference_X_orig_shape.reshape(reference_X_orig_shape.shape[0], -1)
+        logger.debug(f"Referenzdaten (AttackVisualizer): X_flat {reference_X_flat.shape}, y_true {reference_y_true.shape}")
+
+        query_history = attack.get_query_history()
+        if query_history: 
+            query_history.sort(key=lambda q: q.get('timestamp', float('inf')))
+        
+        all_individual_attack_queries_list_chw = self._extract_individual_queries_from_history(query_history)
+
+        if max_plot_queries is not None and len(all_individual_attack_queries_list_chw) > max_plot_queries:
+            logger.info(f"Limiting attack queries for plot/UMAP from {len(all_individual_attack_queries_list_chw)} to the last {max_plot_queries}.")
+            queries_to_plot_chw = all_individual_attack_queries_list_chw[-max_plot_queries:]
+        else:
+            queries_to_plot_chw = all_individual_attack_queries_list_chw
+        
+        num_features = reference_X_flat.shape[1]
+        if queries_to_plot_chw:
+            queries_X_orig_shape = torch.stack(queries_to_plot_chw).cpu().numpy()
+            queries_X_flat = queries_X_orig_shape.reshape(queries_X_orig_shape.shape[0], -1)
+        else:
+            queries_X_orig_shape = np.array([]).reshape(0, *reference_X_orig_shape.shape[1:])
+            queries_X_flat = np.array([]).reshape(0, num_features)
+        logger.debug(f"Attack queries (limited): orig {queries_X_orig_shape.shape}, flat {queries_X_flat.shape}")
+
+        benign_queries_X_orig_shape = np.array([]).reshape(0, *reference_X_orig_shape.shape[1:])
+        benign_queries_X_flat = np.array([]).reshape(0, num_features)
+        if benign_queries_tensor is not None and benign_queries_tensor.shape[0] > 0:
+            benign_queries_np_orig_shape = self.to_numpy(benign_queries_tensor)
+            
+            if max_plot_benign_queries is not None and benign_queries_np_orig_shape.shape[0] > max_plot_benign_queries:
+                logger.info(f"Limiting benign queries for plot/UMAP from {benign_queries_np_orig_shape.shape[0]} to the last {max_plot_benign_queries}.")
+                benign_queries_X_orig_shape = benign_queries_np_orig_shape[-max_plot_benign_queries:]
+            else:
+                benign_queries_X_orig_shape = benign_queries_np_orig_shape
+            
+            benign_queries_X_flat = benign_queries_X_orig_shape.reshape(benign_queries_X_orig_shape.shape[0], -1)
+        logger.debug(f"Benign queries (limited): orig {benign_queries_X_orig_shape.shape}, flat {benign_queries_X_flat.shape}")
+
+        reference_y_pred = self._get_predictions(model, reference_X_orig_shape)
+        queries_y_pred = self._get_predictions(model, queries_X_orig_shape) if queries_X_orig_shape.shape[0] > 0 else np.array([])
+        benign_y_pred = self._get_predictions(model, benign_queries_X_orig_shape) if benign_queries_X_orig_shape.shape[0] > 0 else np.array([])
+        logger.debug(f"Prediction: ref {reference_y_pred.shape}, query {queries_y_pred.shape}, benign {benign_y_pred.shape}")
+
+        combined_parts_for_reduction = [reference_X_flat]
+        if queries_X_flat.shape[0] > 0: combined_parts_for_reduction.append(queries_X_flat)
+        if benign_queries_X_flat.shape[0] > 0: combined_parts_for_reduction.append(benign_queries_X_flat)
+        
+        combined_X_for_reduction = np.vstack(combined_parts_for_reduction) if combined_parts_for_reduction else np.array([]).reshape(0,num_features)
+        logger.debug(f"Data for reduction: {combined_X_for_reduction.shape}")
+
+        return {
+            'reference_X_orig_shape': reference_X_orig_shape,
+            'reference_X_flat': reference_X_flat,
+            'reference_y_true': reference_y_true,
+            'reference_y_pred': reference_y_pred,
+            'queries_X_flat': queries_X_flat, 
+            'queries_X_orig_shape': queries_X_orig_shape, 
+            'queries_y_pred': queries_y_pred,
+            'benign_queries_X_flat': benign_queries_X_flat,
+            'benign_queries_X_orig_shape': benign_queries_X_orig_shape,
+            'benign_y_pred': benign_y_pred,
+            'combined_X_for_reduction': combined_X_for_reduction
+        }
+    
+    def plot_umap_projection(self,
+                             model: ModelInterface,
+                             attack: AttackInterface,
+                             test_loader: DataLoader,
+                             data_name: str,
+                             benign_queries_tensor: Optional[torch.Tensor] = None,
+                             max_reference_samples: Optional[int] = 1000,
+                             umap_neighbors: int = 15,
+                             umap_min_dist: float = 0.1,
+                             max_plot_queries: Optional[int] = None, 
+                             max_plot_benign_queries: Optional[int] = None,
+                             filename: Optional[str] = None,
+                             **kwargs) -> str:
+        """
+        Visualize UMAP projection of attack queries and reference data.
+        Args:
+            model: Model instance
+            attack: Attack instance
+            test_loader: DataLoader for reference data
+            data_name: Name of the dataset (e.g., 'MNIST')
+            benign_queries_tensor: Tensor of benign queries
+            max_reference_samples: Maximum number of reference samples to use
+            umap_neighbors: Number of neighbors for UMAP
+            umap_min_dist: Minimum distance for UMAP
+            max_plot_queries: Maximum number of attack queries to plot
+            max_plot_benign_queries: Maximum number of benign queries to plot
+            filename: Name of the output file (without path)
+            **kwargs: Additional keyword arguments for plotting
+        """
+        logger.info(f"Starting plot_umap_projection for {attack.attack_name} on {data_name}")
+
+        plot_data = self._prepare_visualization_data(
+            model, attack, test_loader, benign_queries_tensor,
+            max_reference_samples, max_plot_queries, max_plot_benign_queries
+        )
+        reference_X_flat = plot_data['reference_X_flat']
+        reference_y_pred = plot_data['reference_y_pred'] 
+        queries_X_flat = plot_data['queries_X_flat']
+        benign_queries_X_flat = plot_data['benign_queries_X_flat']
+        combined_X_for_umap = plot_data['combined_X_for_reduction']
+
+        attack_name = attack.get_attack_info().get('attack_name')
+
+        if combined_X_for_umap.shape[0] == 0:
+            raise ValueError(f"No data for UMAP projection. Combined shape: {combined_X_for_umap.shape}.")
+        
+        effective_umap_neighbors = min(umap_neighbors, combined_X_for_umap.shape[0] -1)
+        if effective_umap_neighbors < 2 :
+            raise ValueError(f"Not enough samples for UMAP. Combined shape: {combined_X_for_umap.shape}, n_neighbors: {effective_umap_neighbors}.")
+        
+        logger.info(f"Applying UMAP to {combined_X_for_umap.shape[0]} samples (n_neighbors={effective_umap_neighbors})...")
+        reducer = umap.UMAP(n_neighbors=effective_umap_neighbors, min_dist=umap_min_dist, random_state=42, n_components=2)
+        embedding = reducer.fit_transform(combined_X_for_umap)
+        logger.info("UMAP Applied.")
+
+        ref_end = reference_X_flat.shape[0]
+        reference_embedding = embedding[:ref_end]
+        
+        current_idx = ref_end
+        query_embedding = np.array([]).reshape(0,2)
+        if queries_X_flat.shape[0] > 0:
+            query_end = current_idx + queries_X_flat.shape[0]
+            query_embedding = embedding[current_idx:query_end]
+            current_idx = query_end
+        
+        benign_embedding = np.array([]).reshape(0,2)
+        if benign_queries_X_flat.shape[0] > 0:
+            benign_embedding = embedding[current_idx:]
+        
+        fig, ax = plt.subplots(figsize=kwargs.get('figsize', (12, 10)))
+        
+        # Plot reference points
+        if reference_embedding.shape[0] > 0:
+            scatter_ref = ax.scatter(reference_embedding[:, 0], reference_embedding[:, 1],
+                                     c=reference_y_pred, cmap='Spectral', s=kwargs.get('ref_size', 15), 
+                                     zorder=1, alpha=0.6, label='Reference (Model Pred)')
+        # Plot benign queries
+        if benign_embedding.shape[0] > 0:
+            ax.scatter(benign_embedding[:, 0], benign_embedding[:, 1], 
+                       c='grey', marker='o', s=kwargs.get('benign_size', 30), 
+                       label='Benign Queries', zorder=2, alpha=0.7, edgecolor='k')
+        # Plot attack queries
+        if query_embedding.shape[0] > 0:
+            ax.scatter(query_embedding[:, 0], query_embedding[:, 1], 
+                       c='black', marker='x', s=kwargs.get('attack_size', 70), 
+                       label='Attack Queries', zorder=3, linewidths=1.5)
+
+        title = f'UMAP: {data_name} by Model Pred.'
+        sub_info = []
+        if queries_X_flat.shape[0] > 0 : sub_info.append(f"{queries_X_flat.shape[0]} Attack Q.")
+        if benign_queries_X_flat.shape[0] > 0 : sub_info.append(f"{benign_queries_X_flat.shape[0]} Benign Q.")
+        if sub_info: title += f" ({', '.join(sub_info)})"
+        ax.set_title(title, fontsize=14)
+
+        ax.set_xlabel('UMAP 1', fontsize=12); ax.set_ylabel('UMAP 2', fontsize=12)
+        ax.set_xticks(()); ax.set_yticks(())
+        ax.grid(True, linestyle=':', alpha=0.5)
+
+        if reference_embedding.shape[0] > 0 and len(reference_y_pred) > 0:
+            unique_preds = np.unique(reference_y_pred)
+            if -1 in unique_preds: # Filter out error predictions if any
+                unique_preds = unique_preds[unique_preds != -1]
+            if len(unique_preds) > 0: # Only show colorbar if there are valid predictions
+                try: unique_preds = np.sort(unique_preds.astype(int))
+                except ValueError: unique_preds = np.sort(unique_preds)
+                
+                cbar_boundaries = np.arange(len(unique_preds)+1)-0.5
+                cbar_ticks = np.arange(len(unique_preds))
+
+                if scatter_ref:
+                    cbar = plt.colorbar(scatter_ref, ax=ax, boundaries=cbar_boundaries, ticks=cbar_ticks)
+                    cbar.set_ticklabels(unique_preds)
+                    cbar.set_label('Model Predicted Class', fontsize=10)
+        
+        handles, labels = ax.get_legend_handles_labels()
+        if handles: 
+            by_label = dict(zip(labels, handles))
+            ax.legend(by_label.values(), by_label.keys(), loc='best', fontsize=10)
+        
+        plt.tight_layout()
+        save_filename = filename or f'{attack_name.replace(" ", "_").lower()}_{data_name.lower()}_umap_projection.png'
+        return self.save_plot(fig, save_filename)
+
+    def plot_umap_projection_animated(self,
+                                      model: ModelInterface,
+                                      attack: AttackInterface,
+                                      test_loader: DataLoader,
+                                      data_name: str,
+                                      benign_queries_tensor: Optional[torch.Tensor] = None,
+                                      max_reference_samples: Optional[int] = 1000,
+                                      umap_neighbors: int = 15,
+                                      umap_min_dist: float = 0.1,
+                                      frame_interval: int = 200,
+                                      max_plot_queries_animation: int = 200, 
+                                      max_plot_benign_queries: Optional[int] = None,
+                                      filename: Optional[str] = None,
+                                      animation_writer: str = 'pillow', 
+                                      **kwargs) -> str:
+        """
+        Visualize UMAP projection of attack queries and reference data with animation.
+        Args:
+            model: Model instance
+            attack: Attack instance
+            test_loader: DataLoader for reference data
+            data_name: Name of the dataset (e.g., 'MNIST')
+            benign_queries_tensor: Tensor of benign queries
+            max_reference_samples: Maximum number of reference samples to use
+            umap_neighbors: Number of neighbors for UMAP
+            umap_min_dist: Minimum distance for UMAP
+            frame_interval: Interval between frames in milliseconds
+            max_plot_queries_animation: Maximum number of attack queries to plot in animation
+            max_plot_benign_queries: Maximum number of benign queries to plot in animation
+            filename: Name of the output file (without path)
+            animation_writer: Writer for the animation (e.g., 'pillow', 'ffmpeg')
+            **kwargs: Additional keyword arguments for plotting
+        Returns:
+            Path to the saved visualization
+        """
+        logger.info(f"Starting plot_umap_projection_animated for {attack.attack_name} on {data_name}")
+
+        plot_data = self._prepare_visualization_data(
+            model, attack, test_loader, benign_queries_tensor,
+            max_reference_samples, max_plot_queries_animation, max_plot_benign_queries
+        )
+        
+        reference_X_flat = plot_data['reference_X_flat']
+        reference_y_pred = plot_data['reference_y_pred']
+        queries_X_flat_for_anim = plot_data['queries_X_flat'] 
+        benign_queries_X_flat = plot_data['benign_queries_X_flat']
+        combined_X_for_umap = plot_data['combined_X_for_reduction'] 
+
+        attack_name = attack.get_attack_info().get('attack_name')
+
+        if queries_X_flat_for_anim.shape[0] == 0:
+            raise ValueError(f"No data for UMAP animation. Combined shape: {combined_X_for_umap.shape}.")
+
+        if combined_X_for_umap.shape[0] < umap_neighbors:
+            logger.warning(f"Samples ({combined_X_for_umap.shape[0]}) < n_neighbors ({umap_neighbors}). Reducing n_neighbors.")
+            umap_neighbors = max(2, combined_X_for_umap.shape[0]-1)
+            if umap_neighbors < 2:
+                raise ValueError(f"Not enough samples for UMAP. Combined shape: {combined_X_for_umap.shape}, n_neighbors: {umap_neighbors}.")
+
+
+        logger.info(f"Applying UMAP for animation to {combined_X_for_umap.shape[0]} samples (n_neighbors={umap_neighbors})...")
+        reducer = umap.UMAP(n_neighbors=umap_neighbors, min_dist=umap_min_dist, random_state=42, n_components=2)
+        embedding = reducer.fit_transform(combined_X_for_umap) 
+        logger.info("UMAP Applied.")
+
+        ref_end = reference_X_flat.shape[0]
+        reference_embedding = embedding[:ref_end]
+        
+        current_idx = ref_end
+        query_embedding_for_anim = np.array([]).reshape(0,2)
+        if queries_X_flat_for_anim.shape[0] > 0:
+            query_end = current_idx + queries_X_flat_for_anim.shape[0]
+            query_embedding_for_anim = embedding[current_idx:query_end]
+            current_idx = query_end
+        
+        benign_embedding = np.array([]).reshape(0,2)
+        if benign_queries_X_flat.shape[0] > 0:
+            benign_embedding = embedding[current_idx:]
+
+        fig, ax = plt.subplots(figsize=kwargs.get('figsize', (12, 10)))
+        
+        if reference_embedding.shape[0] > 0:
+            scatter_ref = ax.scatter(reference_embedding[:, 0], reference_embedding[:, 1],
+                                     c=reference_y_pred, cmap='Spectral', s=kwargs.get('ref_size', 15), 
+                                     zorder=1, alpha=0.6, label='Reference (Model Pred)')
+        if benign_embedding.shape[0] > 0:
+            ax.scatter(benign_embedding[:, 0], benign_embedding[:, 1], 
+                       c='grey', marker='o', s=kwargs.get('benign_size',30), 
+                       label='Benign Queries', zorder=2, alpha=0.7, edgecolor='k')
+
+        attack_points_plot = ax.scatter([], [], c='black', marker='x', s=kwargs.get('attack_size',70), label='Attack Queries (Current)', zorder=3, linewidths=1.5)
+        attack_trail_plot = ax.plot([], [], color='black', linestyle='-', linewidth=0.8, alpha=0.5, zorder=3, label='Attack Path')[0] 
+        last_query_highlight = ax.scatter([], [], c='red', marker='o', s=kwargs.get('attack_highlight_size',100), label='Last Attack Query', zorder=4, edgecolor='black', linewidth=1)
+
+
+        ax_min_x, ax_max_x = embedding[:,0].min()-0.5, embedding[:,0].max()+0.5
+        ax_min_y, ax_max_y = embedding[:,1].min()-0.5, embedding[:,1].max()+0.5
+        ax.set_xlim(ax_min_x, ax_max_x); ax.set_ylim(ax_min_y, ax_max_y)
+        ax.set_xlabel('UMAP 1', fontsize=12); ax.set_ylabel('UMAP 2', fontsize=12)
+        ax.set_xticks(()); ax.set_yticks(())
+        ax.grid(True, linestyle=':', alpha=0.5)
+
+        title_base = f'UMAP Anim: {data_name} ({attack_name})'
+        if benign_queries_tensor is not None and benign_queries_tensor.shape[0] > 0: title_base += ' +Benign Q.'
+
+        if reference_embedding.shape[0] > 0 and len(reference_y_pred) > 0: # Colorbar
+            unique_preds = np.unique(reference_y_pred); unique_preds = unique_preds[unique_preds != -1]
+            if len(unique_preds) > 0:
+                try: unique_preds = np.sort(unique_preds.astype(int))
+                except ValueError: unique_preds = np.sort(unique_preds)
+                cbar = plt.colorbar(scatter_ref, ax=ax, boundaries=np.arange(len(unique_preds)+1)-0.5, ticks=np.arange(len(unique_preds)))
+                cbar.set_ticklabels(unique_preds); cbar.set_label('Model Pred. Class', fontsize=10)
+        
+        handles, labels = ax.get_legend_handles_labels()
+        if handles: 
+            ax.legend(dict(zip(labels, handles)).values(), dict(zip(labels, handles)).keys(), loc='best', fontsize=10)
+
+        num_animation_frames = query_embedding_for_anim.shape[0]
+
+        def update_anim(frame_num):
+            current_query_points = query_embedding_for_anim[:frame_num + 1]
+            attack_points_plot.set_offsets(current_query_points)
+            attack_trail_plot.set_data(current_query_points[:,0], current_query_points[:,1])
+            
+            if frame_num >= 0 and current_query_points.shape[0] > 0:
+                 last_query_highlight.set_offsets(current_query_points[-1,:])
+                 last_query_highlight.set_visible(True)
+            else:
+                 last_query_highlight.set_visible(False)
+
+            ax.set_title(f'{title_base} - Query {frame_num + 1}/{num_animation_frames}', fontsize=14)
+            return attack_points_plot, attack_trail_plot, last_query_highlight
+        
+        anim = animation.FuncAnimation(fig, update_anim, frames=num_animation_frames,
+                                       interval=frame_interval, blit=True, repeat=False)
+        
+        
+        base_save_filename = filename or f'{attack_name.replace(" ", "_").lower()}_{data_name.lower()}_umap_animated'
+        calculated_fps = max(1, int(1000 / frame_interval))
+        final_save_path = self.save_animation(
+                anim, 
+                f"{base_save_filename}.gif", 
+                writer_name=animation_writer, 
+                fps=calculated_fps
+        )
+
+        return final_save_path
+
+    def get_visualizer_info(self) -> Dict[str, Any]:
+        """
+        Get information about the visualizer.
+        
+        Returns:
+            Dictionary with visualizer information
+        """
+        return {
+            'name': 'AttackVisualizer',
+            'description': 'Visualizer for model stealing attack processes and results',
+            'output_dir': self.output_dir
+        }

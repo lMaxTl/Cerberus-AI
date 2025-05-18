@@ -1,0 +1,107 @@
+experiment_name: "MNIST_PRADA_NoDefense"
+device: "cuda"  # Optional: 'cuda', 'cpu', etc.
+
+# ------------------- Target Model Parameters -------------------
+target_model_params:
+  model_name: "mnist_model"
+  module: "models.mnist_model"
+  class_name: "MNISTModel"
+  args:
+    input_shape: [1, 32, 32]
+    num_classes: 10
+  train_new: true
+  training_epochs: 3 # Ggf. mehr Epochen für ein stabileres Zielmodell
+  model_filename: "target_mnist_prada_base.pth"
+  verbose: 1
+
+# ------------------- Data Parameters -------------------
+data_params:
+  dataset_type: "mnist_dataset"
+  module: "data.mnist_dataset"
+  class_name: "MNISTDataset"
+  data_path: "./data"
+  args:
+    validation_split: 0.1
+    download: true
+    normalize: true # Wichtig, wenn epsilon_fgsm auf kleinen Werten basiert
+    resize: true
+    target_size: [32, 32]
+  batch_size: 128 # PRADA trainiert oft mit größeren Batches
+  initial_seed_size: 100 # Wie im PRADA Paper oft als Startpunkt genannt
+
+# ------------------- Attack Parameters -------------------
+attack_params:
+  attack_type: "prada_attack" # Name aus der Attack-Registry
+  module: "attacks.blackbox.prada_attack" # Pfad zu Ihrer PradaAttack-Implementierung
+  class_name: "PradaAttack"
+  attack_name: "PRADA_MNIST_Extraction"
+  
+  substitute_model_params: # Das Modell, das PRADA zu stehlen versucht
+    model_name: "mnist_model" # Oft dieselbe Architektur wie das Ziel
+    module: "models.mnist_model"
+    class_name: "MNISTModel"
+    args:
+      input_shape: [1, 32, 32]
+      num_classes: 10
+
+  args: # Spezifische Argumente für den PradaAttack Konstruktor
+    num_duplication_rounds: 3      # rho, Ihre Testeinstellung
+    expansion_factor: 4            # k, Ihre Testeinstellung
+    epsilon_fgsm: 0.03137254901     # 8/255
+    num_iter_fgsm: 10              # Anzahl Iterationen für M-I-FGSM
+    alpha_fgsm: 0.00784313725      # 2/255, Schrittweite für M-I-FGSM
+    mifgsm_decay: 1.0              # Decay-Faktor für M-I-FGSM (Standardwert)
+    hyperparam_search_budget: 20   # Reduziert für schnellere Tests; Paper: 30
+    cv_folds: 2                    # Reduziert für schnellere Tests; Paper: 5
+    data_range: [-1.0, 1.0]        # Wichtig, wenn Daten normalisiert sind
+    query_budget: 60000            # Ihr Testbudget
+    store_query_history: true      # Für Visualisierungen
+    # max_query_history: 10000     # Optional
+
+  distributed_attack_manager:
+    num_clients: 1 
+
+# ------------------- Defense Parameters -------------------
+defense_params:
+  enabled: false
+  defense_type: "prada_defense"
+  module: "defenses.prada_defense"
+  class_name: "PradaDefense"
+
+# ------------------- Experiment Phases -------------------
+phases:
+  attack:
+    type: "attack"
+    enabled: true
+    evaluate: true # Evaluiere das gestohlene Modell nach dem Angriff
+
+  # Optional: Benign Traffic nach dem Angriff simulieren, um die Verteidigung weiter zu testen
+  # benign_traffic_after_attack:
+  #   type: "benign_simulation"
+  #   enabled: false # Für diesen Testlauf deaktiviert
+  #   num_clients: 1
+  #   num_fixed_queries: 2000 
+
+# ------------------- Visualization Parameters -------------------
+visualization:
+  enabled: true
+  attack_visualizer:
+    type: "attack_visualizer"
+    args:
+      # Reduzierte Werte für schnellere Visualisierung während des Testens
+      max_plot_queries_umap: 200 
+      max_plot_benign_queries_umap: 200
+      umap_gif_frame_interval: 150
+      max_plot_queries_animation: 100 # Max Queries für die GIF-Animation
+      max_plot_benign_queries_gif: 100
+  model_comparison_visualizer:
+    type: "model_comparison_visualizer"
+    args:
+      max_reference_samples: 300 # Für Decision Boundary Plot
+      # figsize: [12,10]
+  # defense_visualizer:
+  #   type: "detection_visualizer"
+  #   args: {}
+
+# ------------------- Export Parameters -------------------
+export_formats: ["json", "csv"]
