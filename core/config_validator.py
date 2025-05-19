@@ -92,8 +92,9 @@ class ConfigValidator:
             Schema dictionary for model configuration
         """
         return {
-            'module': {'type': str, 'required': True},
-            'class_name': {'type': str, 'required': True},
+            'model_name': {'type': str, 'required': True},
+            'module': {'type': str, 'required': False},
+            'class_name': {'type': str, 'required': False},
             'args': {'type': dict, 'required': False},
             'train_new': {'type': bool, 'required': False},
             'training_epochs': {'type': int, 'required': False},
@@ -110,8 +111,9 @@ class ConfigValidator:
             Schema dictionary for attack configuration
         """
         return {
-            'module': {'type': str, 'required': True},
-            'class_name': {'type': str, 'required': True},
+            'attack_type': {'type': str, 'required': True},
+            'module': {'type': str, 'required': False},
+            'class_name': {'type': str, 'required': False},
             'args': {'type': dict, 'required': False},
             'attack_name': {'type': str, 'required': False},
             'substitute_model_params': {
@@ -142,8 +144,9 @@ class ConfigValidator:
             Schema dictionary for defense configuration
         """
         return {
-            'module': {'type': str, 'required': True},
-            'class_name': {'type': str, 'required': True},
+            'defense_type': {'type': str, 'required': True},
+            'module': {'type': str, 'required': False},
+            'class_name': {'type': str, 'required': False},
             'args': {'type': dict, 'required': False},
             'enabled': {'type': bool, 'required': False},
             'initial_benign_batches_for_d_min': {'type': int, 'required': False}
@@ -158,8 +161,9 @@ class ConfigValidator:
             Schema dictionary for dataset configuration
         """
         return {
-            'module': {'type': str, 'required': True},
-            'class_name': {'type': str, 'required': True},
+            'dataset_type': {'type': str, 'required': True},
+            'module': {'type': str, 'required': False},
+            'class_name': {'type': str, 'required': False},
             'data_path': {'type': str, 'required': True},
             'args': {'type': dict, 'required': False},
             'batch_size': {'type': int, 'required': True},

@@ -627,6 +627,8 @@ class ExperimentRunner:
                     max_plot_benign_queries=attack_viz_config.get('args', {}).get('max_plot_benign_queries_gif', 10000)
                 )
 
+                
+
             # Defense visualizations
             if self.active_defense:
                 detection_viz_config = viz_config.get('defense_visualizer', {})

@@ -4,8 +4,6 @@ device: "cuda"  # Optional: 'cuda', 'cpu', etc.
 # ------------------- Target Model Parameters -------------------
 target_model_params:
   model_name: "mnist_model"
-  module: "models.mnist_model"
-  class_name: "MNISTModel"
   args:
     input_shape: [1, 32, 32]
     num_classes: 10
@@ -17,8 +15,6 @@ target_model_params:
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset"
-  module: "data.mnist_dataset"
-  class_name: "MNISTDataset"
   data_path: "./data"
   args:
     validation_split: 0.1
@@ -32,8 +28,6 @@ data_params:
 # ------------------- Attack Parameters -------------------
 attack_params:
   attack_type: "prada_attack" # Name aus der Attack-Registry
-  module: "attacks.blackbox.prada_attack" # Pfad zu Ihrer PradaAttack-Implementierung
-  class_name: "PradaAttack"
   attack_name: "PRADA_MNIST_Extraction"
   
   substitute_model_params: # Das Modell, das PRADA zu stehlen versucht
@@ -65,8 +59,6 @@ attack_params:
 defense_params:
   enabled: false
   defense_type: "prada_defense"
-  module: "defenses.prada_defense"
-  class_name: "PradaDefense"
 
 # ------------------- Experiment Phases -------------------
 phases:
