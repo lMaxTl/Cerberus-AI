@@ -1,4 +1,4 @@
-# Advanced Framework for Model Stealing Attack Simulation
+# Advanced Framework for Model Stealing Attack & Defense Simulation 
 
 ## Overview
 
