@@ -4,8 +4,6 @@ device: "cuda"
 # ------------------- Target Model Parameters -------------------
 target_model_params:
   model_name: "mnist_model"
-  module: "models.mnist_model"
-  class_name: "MNISTModel"
   args:
     input_shape: [1, 32, 32]
     num_classes: 10
@@ -17,8 +15,6 @@ target_model_params:
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset"
-  module: "data.mnist_dataset"
-  class_name: "MNISTDataset"
   data_path: "./data"
   args:
     validation_split: 0.1
@@ -32,8 +28,6 @@ data_params:
 # ------------------- Attack Parameters -------------------
 attack_params:
   attack_type: "prada_attack"
-  module: "attacks.blackbox.prada_attack" 
-  class_name: "PradaAttack"
   attack_name: "PRADA_vs_PRADA_Defense"
   
   substitute_model_params:
@@ -64,10 +58,8 @@ attack_params:
 
 # ------------------- Defense Parameters -------------------
 defense_params:
-  enabled: true # Verteidigung ist jetzt aktiv!
+  enabled: true
   defense_type: "prada_defense" # Name aus der defense_registry
-  module: "defenses.prada_defense" 
-  class_name: "PradaDefense"
   args:
     detection_threshold_delta: 0.90 # δ im Paper (Standard: 0.9)
     min_set_size_for_d_prime: 50    # S_D, Mindestgröße von D' für Shapiro-Wilk (Paper: 100, >=3 für Test)
@@ -122,8 +114,8 @@ visualization:
     args:
       max_reference_samples: 300
   
-  defense_visualizer: # Jetzt relevant!
-    type: "detection_visualizer" # Name aus der visualizer_registry
+  defense_visualizer:
+    type: "prada_detection_visualizer"
     args:
       l2_dist_plot_title: "PRADA Defense D_min Distributions"
 

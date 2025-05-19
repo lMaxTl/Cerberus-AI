@@ -21,12 +21,14 @@ from core.resource_manager import ResourceManager
 from models.interfaces.model_interface import ModelInterface
 from attacks.interfaces.attack_interface import AttackInterface
 from defenses.interfaces.defense_interface import DefenseInterface
+from defenses.prada_defense import PradaDefense
 from data.interfaces.data_interface import DatasetInterface
 from distributed.distributed_attack_manager import DistributedAttackManager, AttackConfig
 from utils.logging_utils import setup_logging
 from utils.export_utils import export_results
 from visualization.attack_visualizer import AttackVisualizer
 from visualization.detection_visualizer import DetectionVisualizer
+from visualization.prada_detection_visualizer import PradaDetectionVisualizer
 from visualization.model_comparison_visualizer import ModelComparisonVisualizer
 from visualization.visualizer_factory import VisualizerFactory
 
@@ -64,16 +66,22 @@ class ExperimentPhase:
         """
         if not self.enabled:
             logger.info(f"Phase '{self.name}' is disabled. Skipping.")
-            return {'status': 'SKIPPED'}
+            self.results['status'] = 'SKIPPED' 
+            self.results['type'] = self.config.get('type', self.name) 
+            return self.results
         
         logger.info(f"--- EXECUTE PHASE: {self.name.upper()} ---")
         start_time = time.time()
+
+        self.results = {
+            'type': self.config.get('type', self.name) #
+        }
         
         try:
             # Execute phase-specific logic
             self._execute_phase()
 
-            if self.experiment_runner.active_defense and hasattr(self.experiment_runner.active_defense, 'get_collected_d_values_snapshot'):
+            if self.experiment_runner.active_defense and isinstance(self.experiment_runner.active_defense, PradaDefense):
                 current_d_values = self.experiment_runner.active_defense.get_collected_d_values_snapshot()
                 if 'defense_metrics' not in self.results:
                     self.results['defense_metrics'] = {}
@@ -497,6 +505,7 @@ class ExperimentRunner:
             self.initialize_components()
             
             # Execute phases
+            self.results['phases_execution_order'] = list(self.config.get('phases', {}).keys())
             self._execute_phases()
             
             # Generate visualizations
@@ -633,68 +642,19 @@ class ExperimentRunner:
             if self.active_defense:
                 detection_viz_config = viz_config.get('defense_visualizer', {})
                 detection_viz_args = {'output_dir': self.viz_dir, **detection_viz_config.get('args', {})}
+                if isinstance(self.active_defense, PradaDefense):
+                    defense_visualizer_type = detection_viz_config.get('type', 'prada_detection_visualizer')
+                    detection_viz : PradaDetectionVisualizer = VisualizerFactory.create_visualizer(
+                        visualizer_type=defense_visualizer_type,
+                        config=detection_viz_args
+                    )
 
-                defense_visualizer_type = detection_viz_config.get('type', 'detection_visualizer')
-                detection_viz : DetectionVisualizer = VisualizerFactory.create_visualizer(
-                    visualizer_type=defense_visualizer_type,
-                    config=detection_viz_args
-                )
-
-                plot_data_groups = []
-                phase_names_for_dmin = {
-                    'initial_benign_queries': "Initial Benign",
-                    'attack': f"Attack Phase ({self.attack_instance.get_attack_info().get('attack_name', 'Unknown')})",
-                    'post_attack_benign_queries': "Post-Attack Benign"
-                }
-                
-                all_collected_d_values_overall = []
-
-                for phase_config_name, plot_label in phase_names_for_dmin.items():
-                    phase_result_data = self.results.get('phases', {}).get(phase_config_name, {})
-                    d_values_for_phase = phase_result_data.get('defense_metrics', {}).get('prada_d_values_at_phase_end', [])
-                    
-                    if d_values_for_phase:
-                        plot_data_groups.append((np.array(d_values_for_phase), plot_label))
-
-                        if phase_config_name == list(phase_names_for_dmin.keys())[-1]: 
-                            all_collected_d_values_overall = d_values_for_phase
-
-                        #all_collected_d_values_overall.extend(d_values_for_phase)
-                    else:
-                        plot_data_groups.append((np.array([]), f"{plot_label} (No Data)"))
-
-
-                if all_collected_d_values_overall:
-                    plot_data_groups.append((np.array(all_collected_d_values_overall), "All Monitored Queries"))
-                else:
-                    plot_data_groups.append((np.array([]), "All Monitored (No Data)"))
-                
-                num_groups_to_plot = detection_viz_args.get('num_l2_dist_groups', 4) 
-                
-                final_plot_groups = []
-                if plot_data_groups: 
-                    if len(plot_data_groups) > num_groups_to_plot:
-                        logger.warning(f"More than {num_groups_to_plot} data groups prepared for L2 distance plot. Using the first {num_groups_to_plot}.")
-                        final_plot_groups = plot_data_groups[:num_groups_to_plot]
-                    else:
-                        final_plot_groups = plot_data_groups
-                        while len(final_plot_groups) < num_groups_to_plot and len(final_plot_groups) > 0:
-                            final_plot_groups.append((np.array([]), f"Empty Slot {len(final_plot_groups) + 1}"))
-                
-                if len(final_plot_groups) == num_groups_to_plot:
-                    try:
-                        plot_title = detection_viz_args.get('l2_dist_plot_title', f"{self.active_defense.defense_name} D_min Distributions")
-                        detection_viz.plot_l2_distance_distributions(
-                            data_groups=final_plot_groups,
-                            plot_title=plot_title
-                        )
-                    except Exception as e_dist_plot:
-                        logger.error(f"Error plotting D_min distributions: {e_dist_plot}", exc_info=True)
-                elif final_plot_groups: # Less than 4, but > 0
-                    logger.warning(f"Could not create D_min plot as {num_groups_to_plot}x... grid, only {len(final_plot_groups)} data groups available.")
-                else:
-                    logger.info("No D_min values collected in phases for distribution plot.")
-
+                    detection_viz.plot_prada_dmin_phase_distributions(
+                        experiment_results=self.results,
+                        attack_instance=self.attack_instance,
+                        defense_instance=self.active_defense
+                    )
+                        
             # Model comparison visualizations
             stolen_model_instance = self._get_stolen_model_instance()
             if self.target_model and stolen_model_instance:    
