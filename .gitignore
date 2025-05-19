@@ -25,3 +25,4 @@ Pipfile
 /data/MNIST
 /output/
 .vscode/
+venv/

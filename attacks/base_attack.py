@@ -209,8 +209,7 @@ class BaseAttack(AttackInterface):
         logger.info(f"Evaluating {self.attack_name} attack...")
         
         if self.stolen_model is None:
-            logger.error("No stolen model available for evaluation.")
-            return {'error': 'No stolen model available'}
+            raise ValueError("No stolen model available. Run the attack first.")
         
         # Evaluate stolen model accuracy
         stolen_accuracy = self.stolen_model.evaluate(test_loader)

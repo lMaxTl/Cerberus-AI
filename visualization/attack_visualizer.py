@@ -229,7 +229,8 @@ class AttackVisualizer(BaseVisualizer):
         Returns:
             Path to the saved visualization
         """
-        logger.info(f"Start plot_decision_boundary_with_queries for {attack.attack_name} on {data_name}")
+        attack_name = attack.get_attack_info().get('attack_name')
+        logger.info(f"Start plot_decision_boundary_with_queries for {attack_name} on {data_name}")
         
         # Prepare data
         plot_data = self._prepare_visualization_data(
@@ -495,7 +496,8 @@ class AttackVisualizer(BaseVisualizer):
             filename: Name of the output file (without path)
             **kwargs: Additional keyword arguments for plotting
         """
-        logger.info(f"Starting plot_umap_projection for {attack.attack_name} on {data_name}")
+        attack_name = attack.get_attack_info().get('attack_name')
+        logger.info(f"Starting plot_umap_projection for {attack_name} on {data_name}")
 
         plot_data = self._prepare_visualization_data(
             model, attack, test_loader, benign_queries_tensor,
@@ -624,7 +626,8 @@ class AttackVisualizer(BaseVisualizer):
         Returns:
             Path to the saved visualization
         """
-        logger.info(f"Starting plot_umap_projection_animated for {attack.attack_name} on {data_name}")
+        attack_name = attack.get_attack_info().get('attack_name')
+        logger.info(f"Starting plot_umap_projection_animated for {attack_name} on {data_name}")
 
         plot_data = self._prepare_visualization_data(
             model, attack, test_loader, benign_queries_tensor,
