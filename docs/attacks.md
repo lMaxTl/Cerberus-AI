@@ -1,268 +1,304 @@
-# Dokumentation der Angriffsmodule
+# Attack Modules Documentation
 
-## Übersicht
+## Overview
 
-Dieses Dokument beschreibt die implementierten Model Stealing Angriffe im verbesserten Framework. Die Angriffe sind modular aufgebaut und folgen einer einheitlichen Schnittstelle, was die Erweiterbarkeit und Wiederverwendbarkeit fördert.
+This document describes the model stealing attacks implemented within the improved framework. The attacks are designed modularly, adhering to a common interface, which promotes extensibility and reusability.
 
-## Angriffstypen
+## Implemented Attack Types
 
-Das Framework unterstützt folgende Haupttypen von Model Stealing Angriffen:
+The framework currently supports the following main types of model stealing attacks:
 
-1. **Jacobian-Based Attack**: Nutzt die Jacobi-Matrix des Zielmodells, um ein Ersatzmodell zu trainieren.
-2. **Tramer Line Search Attack**: Implementiert den Tramer-Algorithmus mit Liniensuche zur Modellextraktion.
-3. **Papernot Attack**: Implementiert den Papernot-Angriff mit iterativer Verfeinerung und Datenerweiterung.
-4. **FGSM-basierte Angriffe**: Verschiedene Varianten des Fast Gradient Sign Method Angriffs.
-   - Targeted FGSM
-   - Non-Targeted FGSM
-   - Targeted IFGSM (Iterative FGSM)
-   - Non-Targeted IFGSM
-   - Targeted MIFGSM (Momentum Iterative FGSM)
-5. **Saliency Map Attack**: Implementiert den Papernot Saliency Map Angriff.
+1.  **Jacobian-Based Attack**: Leverages the Jacobian matrix of the substitute model (trained on queries to the target model) to generate new informative query samples, iteratively improving the substitute.
+2.  **Tramèr Line Search Attack**: Implements the model extraction algorithm by Tramèr et al., utilizing a line-search-based retraining strategy for data augmentation.
+3.  **Papernot Attack**: Implements the model extraction technique by Papernot et al., featuring iterative refinement of the substitute model and Jacobian-based data augmentation.
+4.  **PRADA Attack**: Implements the "Protecting Against DNN Model Stealing
+Attacks" (PRADA) by Juuti et al. It uses hyperparameter optimization and targeted adversarial example generation (T-RND M-I-FGSM) for data augmentation over several duplication rounds.
+5.  **Adversarial Utilities**: The framework includes utility functions for various Fast Gradient Sign Method (FGSM) variants, which can be components of larger extraction attacks or used for adversarial example generation. These are found in `attacks/utils/`.
+    *   Targeted FGSM
+    *   Non-Targeted FGSM
+    *   Targeted I-FGSM (Iterative FGSM / PGD)
+    *   Non-Targeted I-FGSM
+    *   Targeted M-I-FGSM (Momentum Iterative FGSM)
+    *   Saliency Map Attack Utility: Implements the Papernot et al. saliency map algorithm for generating adversarial examples by perturbing a minimal set of features.
 
-## Architektur
+## Architecture
 
-Alle Angriffe folgen einer gemeinsamen Architektur:
+All implemented attacks follow a common architectural pattern:
 
-- **AttackInterface**: Definiert die grundlegende Schnittstelle für alle Angriffe.
-- **BaseAttack**: Implementiert gemeinsame Funktionalität für alle Angriffe.
-- **Spezifische Angriffe**: Erben von BaseAttack und implementieren spezifische Angriffsmethoden.
+-   **`AttackInterface` (`attacks.interfaces.attack_interface`):** Defines the fundamental contract (methods and properties) that all attack implementations must adhere to.
+-   **`BaseAttack` (`attacks.base_attack`):** An abstract base class that implements common functionalities shared across all attacks, such as query counting, basic evaluation against the target model, and interaction with the resource manager and distributed attack manager.
+-   **Specific Attack Implementations** (e.g., `JacobianBasedAttack`, `PradaAttack`): These classes inherit from `BaseAttack` and implement the unique logic and steps for their respective attack strategies, primarily by overriding the `_perform_attack()` method.
 
-## Verwendung
+## Usage
 
-### Grundlegende Verwendung
+### Basic Attack Execution
+
+The following example demonstrates how to configure and run an attack using the framework's factories:
 
 ```python
 from core.factory import AttackFactory, ModelFactory
-from attacks.jacobian_based_attack import JacobianBasedAttack
+from models.mnist_model import MNISTModel 
+from torch.utils.data import DataLoader # For train_loader, test_loader
 
-# Zielmodell erstellen
+# --- Setup ---
+# 1. Create Target Model
 target_model_config = {
-    'model_name': 'mnist_model',
+    'model_name': 'mnist_model', # Registered name
+    'module': 'models.mnist_model',
+    'class_name': 'MNISTModel',
     'args': {
-        'input_shape': (1, 28, 28),
+        'input_shape': (1, 32, 32), # MNIST images are often resized to 32x32
         'num_classes': 10
     }
 }
-target_model = ModelFactory.create_model(target_model_config)
+# device will be handled by ExperimentRunner or set explicitly
+target_model = ModelFactory.create_model(target_model_config, device='cuda') 
+# Typically, target_model would be trained or loaded in ExperimentRunner
 
-# Angriff konfigurieren
-attack_config = {
-    'attack_type': 'jacobian_based_attack',
-    'args': {
-        'num_iterations': 10,
-        'lambda_param': 0.1
-    }
+# 2. Configure the Attack
+# Example: JacobianBasedAttack
+attack_config_yaml = {
+    'attack_type': 'jacobian_based_attack', # Registered name
+    'module': 'attacks.whitebox.jacobian_based_attack', # For validator & fallback
+    'class_name': 'JacobianBasedAttack',   # For validator & fallback
+    'attack_name': 'MyJacobianRun', # Custom name for this run
+    'substitute_model_params': {
+        'model_name': 'mnist_model', # Can be same or different architecture
+        'module': 'models.mnist_model',
+        'class_name': 'MNISTModel',
+        'args': {
+            'input_shape': (1, 32, 32),
+            'num_classes': 10
+        }
+    },
+    'args': { # Attack-specific arguments for JacobianBasedAttack
+        'fgsm_epsilon': 0.1,       
+        'epochs_substitute': 5     
+    },
+    'store_query_history': True 
 }
 
-# Ersatzmodell-Parameter
-substitute_model_args = {
-    'input_shape': (1, 28, 28),
-    'num_classes': 10
-}
-
-# Angriff erstellen und ausführen
-attack = AttackFactory.create_attack(
-    config=attack_config,
+# 3. Create Attack Instance using the Factory
+# train_loader and test_loader should be actual DataLoader instances
+# substitute_model_class needs to be the actual class type
+attack_instance = AttackFactory.create_attack(
+    config=attack_config_yaml,
     target_model=target_model,
-    substitute_model_class=MnistModel,
-    substitute_model_args=substitute_model_args,
-    initial_seed_loader=train_loader
+    substitute_model_class=MNISTModel, # Pass the actual class
+    substitute_model_args=attack_config_yaml['substitute_model_params']['args'], # Args for the class
+    initial_seed_loader=train_loader, # Or a specific seed_loader
+    device='cuda' # Main device for the attack operations
 )
 
-# Angriff ausführen
-stolen_model = attack.steal_model()
+# 4. Execute the Attack
+print(f"Starting attack: {attack_instance.attack_name}...")
+stolen_model = attack_instance.steal_model()
+print("Attack finished.")
 
-# Angriff auswerten
-results = attack.evaluate_attack(test_loader)
+# 5. Evaluate the Stolen Model
+print("Evaluating stolen model...")
+evaluation_results = attack_instance.evaluate_attack(test_loader)
+print(f"Evaluation results: {evaluation_results}")
+print(f"Total queries made: {attack_instance.get_query_count()}")
 ```
 
-### Verteilte Angriffe
+### Distributed Attacks
 
-Das Framework unterstützt auch verteilte Angriffe mit mehreren Clients:
+The framework supports simulating distributed attacks using multiple clients.
 
 ```python
-from distributed.distributed_attack_manager import DistributedAttackManager
-from distributed.round_robin import RoundRobinCoordinator
+from distributed.distributed_attack_manager import DistributedAttackManager, AttackConfig
+# from distributed.round_robin import RoundRobinCoordinator # If using specific coordinator directly
 
-# Verteilten Angriffsmanager erstellen
-coordinator = RoundRobinCoordinator(num_clients=5)
-distributed_manager = DistributedAttackManager(coordinator=coordinator)
+# 1. Configure Distributed Attack Manager in YAML or create manually
+# Example of manual creation (usually done via config in ExperimentRunner):
+dist_config = AttackConfig(num_clients=5)
+# The coordinator type is usually specified in the YAML config for the ExperimentRunner.
+# For direct use, you might instantiate one:
+from core.registry import coordination_registry
+coordinator_class = coordination_registry.get("round_robin")
+coordinator_instance = coordinator_class(num_clients=dist_config.num_clients)
+distributed_manager = DistributedAttackManager(attack_config=dist_config, coordination_strategy="round_robin")
 
-# Angriff mit verteiltem Manager erstellen
-attack = AttackFactory.create_attack(
-    config=attack_config,
+# In ExperimentRunner, this manager is created based on 'distributed_attack_manager' in YAML.
+# When creating attack via AttackFactory, pass this manager:
+
+attack_config_yaml['distributed_attack_manager'] = {
+ 'num_clients': 5,
+ 'coordination_strategy': "round_robin" 
+
+# distributed_manager_instance would be created by ExperimentRunner or AttackFactory based on this.
+
+# For this example, let's assume `distributed_manager_instance` is available.
+# AttackFactory.create_attack will receive it if specified in YAML and passed by ExperimentRunner.
+# If creating manually outside ExperimentRunner, you'd pass it like:
+attack_instance_dist = AttackFactory.create_attack(
+    config=attack_config_yaml,
     target_model=target_model,
-    substitute_model_class=MnistModel,
-    substitute_model_args=substitute_model_args,
+    substitute_model_class=MNISTModel,
+    substitute_model_args=attack_config_yaml['substitute_model_params']['args'],
     initial_seed_loader=train_loader,
-    distributed_attack_manager=distributed_manager
+    device='cuda',
+    distributed_attack_manager=distributed_manager_instance # Pass the manager
 )
 
-# Angriff ausführen
-stolen_model = attack.steal_model()
+stolen_model_dist = attack_instance_dist.steal_model()
 ```
+*Note: The `AttackFactory` and `BaseAttack` are designed to handle the `distributed_attack_manager` passed via `**kwargs` if it's part of the configuration processed by `ExperimentRunner`.*
 
-## Detaillierte Beschreibung der Angriffe
+## Detailed Description of Implemented Attacks
 
-### Jacobian-Based Attack
+### Jacobian-Based Attack (`JacobianBasedAttack`)
+This attack iteratively trains a substitute model. In each iteration, it uses the Jacobian of the *current substitute model's* outputs with respect to the input samples to synthesize new, informative query points. These new points are then labeled by the target model and added to the substitute's training set.
 
-Der Jacobian-Based Attack nutzt die Jacobi-Matrix des Zielmodells, um ein Ersatzmodell zu trainieren. Der Angriff besteht aus folgenden Schritten:
+**Key Steps:**
+1.  Initialize a substitute model.
+2.  Query the target model with an initial seed dataset to get labels.
+3.  Train the substitute model on this initial labeled dataset.
+4.  **Iteratively:**
+    * a.  Generate adversarial/synthetic samples based on the substitute model's Jacobian (e.g., by moving in the direction of the sign of the Jacobian to explore areas near decision boundaries or to push inputs towards specific class predictions).
+    * b.  Query the target model to label these new synthetic samples.
+    * c.  Add the newly labeled synthetic samples to the substitute model's training set.
+    * d.  Retrain the substitute model on the augmented dataset.
 
-1. Initialisierung eines Ersatzmodells
-2. Abfrage des Zielmodells für eine initiale Datenmenge
-3. Training des Ersatzmodells auf den abgefragten Daten
-4. Berechnung der Jacobi-Matrix des Ersatzmodells
-5. Erzeugung neuer Datenpunkte basierend auf der Jacobi-Matrix
-6. Wiederholung der Schritte 3-5 für eine bestimmte Anzahl von Iterationen
+**Configurable Parameters (via `args` in YAML):**
+*   `fgsm_epsilon` (float): Perturbation magnitude for generating synthetic/adversarial samples (e.g., using an FGSM-like step based on the substitute's Jacobian).
+*   `epochs_substitute` (int): Number of epochs to train the substitute model in each iteration (or for the final training).
+*   `lr_substitute` (float): Learning rate for training the substitute model.
 
-Parameter:
-- `num_iterations`: Anzahl der Iterationen
-- `lambda_param`: Schrittweite für die Datenerweiterung
-- `substitute_epochs`: Anzahl der Trainingsiterationen pro Runde
+### Tramèr Line Search Attack (`TramerLineSearchAttack`)
+Implements the model extraction strategy by Tramèr et al. (2016), which involves training a temporary substitute and then using it to find samples near its decision boundary via adversarial attacks (like I-FGSM). These boundary samples are then queried from the target model to augment the dataset for training the final stolen model. This usually happens in a single major augmentation round after an initial model is trained on random queries.
 
-### Tramer Line Search Attack
+**Key Steps:**
+1.  Collect an initial dataset by querying the target model with random or seed inputs.
+2.  Train a temporary substitute model on this initial labeled dataset.
+3.  Generate new query candidates by applying an adversarial attack (e.g., I-FGSM, non-targeted) to inputs, using the *temporary substitute model* to find points near its decision boundaries.
+4.  Query the target model to label these boundary-search samples.
+5.  Combine the initial dataset and the newly labeled boundary-search dataset.
+6.  Train the final stolen (substitute) model on this combined dataset.
 
-Der Tramer Line Search Attack implementiert den Tramer-Algorithmus mit Liniensuche zur Modellextraktion. Der Angriff besteht aus folgenden Schritten:
+**Configurable Parameters (via `args` in YAML):**
+*   `total_budget` (int): Total query budget for the attack.
+*   `initial_random_budget_fraction` (float): Fraction of `total_budget` for initial random/seed queries.
+*   `boundary_search_budget_fraction` (float): Fraction of `total_budget` for boundary search queries.
+*   `boundary_attack_params` (dict): Parameters for the adversarial attack used in boundary search (e.g., `{'epsilon': 0.03, 'alpha': 0.01, 'num_iter': 5}`).
+*   `temp_epochs_substitute` (int): Epochs to train the temporary substitute model.
+*   `temp_lr_substitute` (float): Learning rate for the temporary substitute.
+*   `epochs_substitute` (int): Epochs to train the final stolen model.
+*   `lr_substitute` (float): Learning rate for the final stolen model.
+*   `data_shape` (tuple): Shape of a single input sample (e.g., `(1, 32, 32)`).
+*   `data_range` (tuple): Min and max values for input data clipping (e.g., `(-1.0, 1.0)`).
 
-1. Initialisierung eines Ersatzmodells
-2. Abfrage des Zielmodells für eine initiale Datenmenge
-3. Training des Ersatzmodells auf den abgefragten Daten
-4. Durchführung einer Liniensuche, um neue Datenpunkte zu finden
-5. Abfrage des Zielmodells für die neuen Datenpunkte
-6. Wiederholung der Schritte 3-5 für eine bestimmte Anzahl von Iterationen
+### Papernot Attack (`PapernotAttack`)
+Based on the model extraction attack by Papernot et al. (2017), this attack uses an initial seed dataset and iteratively refines a substitute model. In each round, the substitute model is trained, then used to generate new synthetic data points via a Jacobian-based data augmentation heuristic. These new points are queried from the target model and added to the training set.
 
-Parameter:
-- `num_iterations`: Anzahl der Iterationen
-- `num_line_search_points`: Anzahl der Punkte für die Liniensuche
-- `line_search_step`: Schrittweite für die Liniensuche
+**Key Steps:**
+1.  Initialize a substitute model.
+2.  Query the target model with an initial seed dataset to get labels.
+3.  **Iteratively (for `num_substitute_epochs` rounds):**
+    * a.  Train the current substitute model on the accumulated labeled dataset.
+    * b.  For each sample in the current dataset, compute the sign of the Jacobian of the substitute model's predicted class output with respect to the input features.
+    * c.  Generate new synthetic samples by adding a small step (`jacobian_step_size`) in the direction of these Jacobian signs.
+    * d.  Query the target model to label these new synthetic samples.
+    * e.  Add the newly labeled synthetic samples to the substitute model's training set.
 
-### Papernot Attack
+**Configurable Parameters (via `args` in YAML):**
+*   `num_substitute_epochs` (int): Number of iterative rounds (rho) for training and augmentation.
+*   `jacobian_step_size` (float): Step size (lambda) for Jacobian-based data augmentation.
+*   `epochs_per_substitute_epoch` (int): Number of epochs to train the substitute model in each round.
+*   `lr_substitute` (float): Learning rate for the substitute model.
+*   `data_range` (tuple): Min/max values for data clipping (e.g., `(-1.0, 1.0)`).
+*   `query_budget` (Optional[int]): Maximum queries allowed to the target.
+*   `batch_size` (int): Batch size for training and augmentation steps.
 
-Der Papernot Attack implementiert den Papernot-Angriff mit iterativer Verfeinerung und Datenerweiterung. Der Angriff besteht aus folgenden Schritten:
+### PRADA Attack (`PradaAttack`)
+Implements the model extraction strategy from "PRADA: Protecting Against DNN Model Stealing Attacks" by Juuti et al. (2019). This attack involves:
+1.  Initial data collection by querying the target model.
+2.  Bayesian hyperparameter optimization with cross-validation to find optimal learning rate and epochs for training the substitute model on the current dataset.
+3.  Initial training of the substitute model using these optimal hyperparameters.
+4.  Iterative duplication rounds:
+    * a.  Generate synthetic samples using a targeted adversarial attack (T-RND M-I-FGSM) against the *current substitute model*. For each sample in the substitute's training set, `k` (expansion\_factor) new samples are generated by targeting `k` different random classes.
+    * b.  Query the target model to label these synthetic samples.
+    * c.  Add the newly labeled synthetic samples to the substitute's training set.
+    * d.  Retrain the substitute model on the augmented dataset using the (previously found or re-optimized) optimal hyperparameters.
 
-1. Initialisierung eines Ersatzmodells
-2. Abfrage des Zielmodells für eine initiale Datenmenge
-3. Training des Ersatzmodells auf den abgefragten Daten
-4. Berechnung der Jacobi-Matrix des Ersatzmodells
-5. Erzeugung neuer Datenpunkte basierend auf der Jacobi-Matrix
-6. Abfrage des Zielmodells für die neuen Datenpunkte
-7. Wiederholung der Schritte 3-6 für eine bestimmte Anzahl von Iterationen
+**Configurable Parameters (via `args` in YAML):**
+*   `num_duplication_rounds` (int): Number of data duplication/augmentation rounds (rho).
+*   `expansion_factor` (int): Number of synthetic samples (k) to generate per existing sample in each round using different random target classes.
+*   `epsilon_fgsm` (float): Epsilon for the M-I-FGSM step used in T-RND.
+*   `num_iter_fgsm` (int): Number of iterations for the M-I-FGSM step.
+*   `alpha_fgsm` (float): Step size (alpha) for the M-I-FGSM step.
+*   `mifgsm_decay` (float): Momentum decay factor for M-I-FGSM.
+*   `hyperparam_search_budget` (int): Number of iterations for Bayesian Hyperparameter Optimization.
+*   `cv_folds` (int): Number of folds for Cross-Validation during hyperparameter search.
+*   `data_range` (tuple): Min/max values for data clipping in FGSM (e.g., `(-1.0, 1.0)`).
+*   `query_budget` (Optional[int]): Maximum queries allowed to the target.
 
-Parameter:
-- `num_substitute_epochs`: Anzahl der Iterationen
-- `jacobian_step_size`: Schrittweite für die Datenerweiterung
-- `epochs_per_substitute_epoch`: Anzahl der Trainingsiterationen pro Runde
+### Adversarial Attack Utilities (`attacks/utils/`)
+These modules provide implementations of various gradient-based adversarial attack methods, which are building blocks for some model stealing attacks or can be used independently.
 
-### FGSM-basierte Angriffe
+#### Targeted M-I-FGSM (`targeted_mifgsm.py`)
+Generates adversarial examples that are misclassified by the model as a specific target class, using momentum to stabilize updates and improve transferability.
+**Parameters:** `eps` (epsilon), `alpha` (step size), `steps` (iterations), `decay` (momentum factor), `data_range`.
 
-Die FGSM-basierten Angriffe nutzen den Fast Gradient Sign Method Algorithmus, um Adversarial Examples zu erzeugen. Es gibt verschiedene Varianten:
+#### Other FGSM Variants (e.g., `targeted_fgsm.py`, `non_targeted_ifgsm.py`)
+Provide single-step (FGSM) or iterative (I-FGSM/PGD) methods for both targeted and non-targeted adversarial example generation.
+**Common Parameters:** `epsilon`, `alpha` (for iterative), `num_iter` (for iterative), `data_range`.
 
-#### Targeted FGSM
+### Saliency Map Attack Utility (`papernot_saliency_map.py`)
+Implements the Jacobian-based Saliency Map Attack (JSMA) by Papernot et al. It identifies and perturbs the input features that are most salient to the model's classification of a specific target class, aiming to cause a misclassification with minimal changes.
+**Parameters:** `theta` (perturbation per feature), `max_features` (max features to perturb), `max_iter` (iterations), `increase` (direction of perturbation), `data_range`.
 
-Erzeugt Adversarial Examples, die vom Modell als eine bestimmte Zielklasse klassifiziert werden.
+## Extensibility
 
-Parameter:
-- `epsilon`: Maximale Perturbation
-- `data_range`: Gültiger Wertebereich für die Daten
+The framework is designed for straightforward extension with new attack strategies:
 
-#### Non-Targeted FGSM
+1.  **Create a New Class:** Inherit from `BaseAttack` (in `attacks/base_attack.py`).
+    ```python
+    # e.g., in attacks/my_new_custom_attack.py
+    from attacks.base_attack import BaseAttack
+    from core.registry import attack_registry 
 
-Erzeugt Adversarial Examples, die vom Modell falsch klassifiziert werden.
+    @attack_registry.register("my_new_attack") # Register with a unique name
+    class MyNewCustomAttack(BaseAttack):
+        def __init__(self, target_model, substitute_model_class, substitute_model_args, 
+                     initial_seed_loader, specific_arg1, specific_arg2, **kwargs):
+            super().__init__(
+                target_model=target_model,
+                attack_name="MyNewCustomAttackName", # Or pass from config
+                substitute_model_class=substitute_model_class,
+                substitute_model_args=substitute_model_args,
+                initial_seed_loader=initial_seed_loader,
+                **kwargs # Passes device, distributed_attack_manager, etc.
+            )
+            # Attack-specific initializations using specific_arg1, specific_arg2
+            self.specific_arg1 = specific_arg1
+            # ...
 
-Parameter:
-- `epsilon`: Maximale Perturbation
-- `data_range`: Gültiger Wertebereich für die Daten
+        def _perform_attack(self):
+            # Implement the core logic of your new attack here.
+            # Use self.query_target() or self.query_target_distributed() to interact with the target model.
+            # Train self.stolen_model using the collected data.
+            logger.info(f"Performing {self.attack_name} with {self.specific_arg1}...")
+            # ... attack logic ...
+            logger.info(f"{self.attack_name} finished.")
+            # The stolen_model is returned by self.steal_model() in BaseAttack
+    ```
+2.  **Implement `_perform_attack()`:** This method contains the core logic of your attack.
+3.  **Register the Attack:** Use the `@attack_registry.register("your_attack_name")` decorator above your class definition.
+4.  **Update YAML Configuration:** Add a new entry in your experiment configuration file to use your new attack, specifying its `attack_type` (the registered name) and any specific `args` it requires.
 
-#### Targeted IFGSM (Iterative FGSM)
+## Validation and Testing
 
-Eine iterative Variante des Targeted FGSM.
+The framework includes utilities to aid in validating and testing attack implementations:
+*   **`core/validation.py` (contains `AttackValidator`):** Can be used to validate the registration and instantiation of attacks.
+*   **`tests/validate_attacks.py` (Script):** A script that utilizes `AttackValidator` to check all registered attacks.
+*   **`tests/integration_test.py` (Script):** Performs an end-to-end integration test of the framework, including model creation, a sample attack execution, and evaluation.
 
-Parameter:
-- `epsilon`: Maximale Perturbation
-- `alpha`: Schrittweite pro Iteration
-- `num_iter`: Anzahl der Iterationen
-- `data_range`: Gültiger Wertebereich für die Daten
+## Resource Management
 
-#### Non-Targeted IFGSM
+A `ResourceManager` in `core/resource_manager.py` handles:
+*   Automatic device selection (CPU/GPU).
+*   Basic memory optimization (e.g., clearing CUDA cache).
+*   Moving data to the appropriate device for components.
 
-Eine iterative Variante des Non-Targeted FGSM.
-
-Parameter:
-- `epsilon`: Maximale Perturbation
-- `alpha`: Schrittweite pro Iteration
-- `num_iter`: Anzahl der Iterationen
-- `data_range`: Gültiger Wertebereich für die Daten
-
-#### Targeted MIFGSM (Momentum Iterative FGSM)
-
-Eine Variante des Targeted IFGSM mit Momentum.
-
-Parameter:
-- `epsilon`: Maximale Perturbation
-- `alpha`: Schrittweite pro Iteration
-- `steps`: Anzahl der Iterationen
-- `decay`: Momentum-Faktor
-- `data_range`: Gültiger Wertebereich für die Daten
-
-### Saliency Map Attack
-
-Der Saliency Map Attack implementiert den Papernot Saliency Map Angriff, der eine Saliency Map verwendet, um die wichtigsten Features für die Klassifikation zu identifizieren und zu manipulieren.
-
-Parameter:
-- `theta`: Perturbationswert pro Feature
-- `max_features`: Maximale Anzahl zu verändernder Features
-- `max_iter`: Maximale Anzahl von Iterationen
-- `increase`: Ob Feature-Werte erhöht oder verringert werden sollen
-- `data_range`: Gültiger Wertebereich für die Daten
-
-## Erweiterbarkeit
-
-Das Framework ist so konzipiert, dass es einfach um neue Angriffe erweitert werden kann. Um einen neuen Angriff hinzuzufügen:
-
-1. Erstellen Sie eine neue Klasse, die von `BaseAttack` erbt
-2. Implementieren Sie die Methode `_perform_attack`
-3. Registrieren Sie den Angriff im Registry
-
-Beispiel:
-
-```python
-from attacks.base_attack import BaseAttack
-from core.registry import attack_registry
-
-@attack_registry.register("my_new_attack")
-class MyNewAttack(BaseAttack):
-    def __init__(self, target_model, substitute_model_class, substitute_model_args, **kwargs):
-        super().__init__(
-            target_model=target_model,
-            attack_name="MyNewAttack",
-            substitute_model_class=substitute_model_class,
-            substitute_model_args=substitute_model_args,
-            **kwargs
-        )
-        
-        # Angriffsspezifische Initialisierung
-        
-    def _perform_attack(self):
-        # Implementierung des Angriffs
-        pass
-```
-
-## Validierung und Tests
-
-Das Framework enthält umfangreiche Validierungs- und Testfunktionalitäten:
-
-- `AttackValidator`: Validiert die korrekte Registrierung und Instanziierung von Angriffen
-- `validate_attacks.py`: Skript zur Validierung aller registrierten Angriffe
-- `integration_test.py`: Führt einen vollständigen Integrationstest des Frameworks durch
-
-## Ressourcenmanagement
-
-Das Framework enthält einen `ResourceManager`, der die Ressourcennutzung optimiert:
-
-- Automatische Geräteauswahl (CPU/GPU)
-- Speicheroptimierung
-- Ressourcenverfolgung
-
-## Fazit
-
-Die implementierten Model Stealing Angriffe bieten eine solide Grundlage für die Forschung an Modelldiebstahl und Verteidigungsmechanismen. Das modulare Design ermöglicht einfache Erweiterbarkeit und Wiederverwendbarkeit, während die umfangreichen Validierungs- und Testfunktionalitäten die Zuverlässigkeit sicherstellen.
