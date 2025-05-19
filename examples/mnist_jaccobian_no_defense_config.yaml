@@ -4,22 +4,18 @@ device: "cuda"  # Optional: 'cuda', 'cpu', oder spezifisch 'cuda:0'. Wenn nicht 
 # ------------------- Target Model Parameters -------------------
 target_model_params:
   model_name: "mnist_model"    # Name aus der Model-Registry
-  module: "models.mnist_model"
-  class_name: "MNISTModel"
   args:
     input_shape: [1, 32, 32]   # MNIST-Bilder werden oft auf 32x32 resized
     num_classes: 10
     # model_path: "./pretrained_models/mnist_target.pth" # Optional: Pfad zu vortrainierten Gewichten
   train_new: true              # true: Modell neu trainieren; false: versuchen von model_filename zu laden
-  training_epochs: 5           # Anzahl Epochen, falls train_new true ist
+  training_epochs: 3           # Anzahl Epochen, falls train_new true ist
   model_filename: "target_mnist_cnn.pth" # Dateiname zum Speichern/Laden im experiment_dir/models
   verbose: 1                   # Verbosity beim Training
 
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset" # Name aus der Dataset-Registry
-  module: "data.mnist_dataset"
-  class_name: "MNISTDataset"
   data_path: "./data"            # Pfad, wo MNIST Daten liegen oder hingeladen werden
   args:
     validation_split: 0.1
@@ -33,8 +29,6 @@ data_params:
 # ------------------- Attack Parameters -------------------
 attack_params:
   attack_type: "jacobian_based_attack" # Name aus der Attack-Registry
-  module: "attacks.whitebox.jacobian_based_attack"
-  class_name: "JacobianBasedAttack"
   attack_name: "JacobianAttackOnMNIST" # Benutzerdefinierter Name für diesen spezifischen Angriffslauf
   
   substitute_model_params: # Parameter für das zu trainierende Ersatzmodell (Stolen Model)
@@ -65,8 +59,6 @@ defense_params:
   enabled: false # Keine Verteidigung aktiv
   # Wenn enabled: true, dann weitere Parameter hier:
   defense_type: "prada_defense"
-  module: "defenses.prada_defense"
-  class_name: "PradaDefense"
   # args:
   #   threshold: 0.7
   #   window_size: 100
@@ -79,12 +71,12 @@ phases:
     evaluate: true # Ob nach der Attack-Phase eine Evaluation des gestohlenen Modells erfolgen soll
   
   # Beispiel für eine benign simulation phase (optional)
-  benign_traffic:
-    type: "benign_simulation"
-    enabled: true
-    num_clients: 2
-    num_fixed_queries: 1000 # Oder num_queries_ratio_to_attack: 0.5
-    coordination_strategy: "round_robin"
+  #benign_traffic:
+  #  type: "benign_simulation"
+  #  enabled: true
+  #  num_clients: 2
+  #  num_fixed_queries: 1000 # Oder num_queries_ratio_to_attack: 0.5
+  #  coordination_strategy: "round_robin"
 
 # ------------------- Visualization Parameters -------------------
 visualization:
@@ -93,11 +85,11 @@ visualization:
   attack_visualizer:
     type: "attack_visualizer" # Muss in der visualizer_registry registriert sein
     args:
-      max_plot_queries_umap: 500
-      max_plot_benign_queries_umap: 500
+      max_plot_queries_umap: 50000
+      max_plot_benign_queries_umap: 50000
       umap_gif_frame_interval: 100
-      max_plot_queries_gif: 200
-      max_plot_benign_queries_gif: 200
+      max_plot_queries_gif: 20000
+      max_plot_benign_queries_gif: 20000
   model_comparison_visualizer:
     type: "model_comparison_visualizer"
     args:

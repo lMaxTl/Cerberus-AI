@@ -8,7 +8,7 @@ This document describes the model stealing attacks implemented within the improv
 
 The framework currently supports the following main types of model stealing attacks:
 
-1.  **Jacobian-Based Attack**: Leverages the Jacobian matrix of the substitute model (trained on queries to the target model) to generate new informative query samples, iteratively improving the substitute.
+1.  **Jacobian-Based Attack**: Leverages the Jacobian matrix of the target model (trained on queries to the target model) to generate new informative query samples, iteratively improving the substitute.
 2.  **Tramèr Line Search Attack**: Implements the model extraction algorithm by Tramèr et al., utilizing a line-search-based retraining strategy for data augmentation.
 3.  **Papernot Attack**: Implements the model extraction technique by Papernot et al., featuring iterative refinement of the substitute model and Jacobian-based data augmentation.
 4.  **PRADA Attack**: Implements the "Protecting Against DNN Model Stealing
@@ -149,14 +149,13 @@ stolen_model_dist = attack_instance_dist.steal_model()
 ## Detailed Description of Implemented Attacks
 
 ### Jacobian-Based Attack (`JacobianBasedAttack`)
-This attack iteratively trains a substitute model. In each iteration, it uses the Jacobian of the *current substitute model's* outputs with respect to the input samples to synthesize new, informative query points. These new points are then labeled by the target model and added to the substitute's training set.
-
+This attack iteratively trains a substitute model. In each iteration, it uses the Jacobian of the *current target model's* outputs with respect to the input samples to synthesize new, informative query points.
 **Key Steps:**
 1.  Initialize a substitute model.
 2.  Query the target model with an initial seed dataset to get labels.
 3.  Train the substitute model on this initial labeled dataset.
 4.  **Iteratively:**
-    * a.  Generate adversarial/synthetic samples based on the substitute model's Jacobian (e.g., by moving in the direction of the sign of the Jacobian to explore areas near decision boundaries or to push inputs towards specific class predictions).
+    * a.  Generate adversarial/synthetic samples based on the target model's Jacobian (e.g., by moving in the direction of the sign of the Jacobian to explore areas near decision boundaries or to push inputs towards specific class predictions).
     * b.  Query the target model to label these new synthetic samples.
     * c.  Add the newly labeled synthetic samples to the substitute model's training set.
     * d.  Retrain the substitute model on the augmented dataset.

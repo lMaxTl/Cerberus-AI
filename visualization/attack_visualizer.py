@@ -19,6 +19,7 @@ from visualization.interfaces.base_visualizer import BaseVisualizer
 from core.registry import visualizer_registry
 from models.interfaces.model_interface import ModelInterface
 from attacks.interfaces.attack_interface import AttackInterface
+import random
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ class AttackVisualizer(BaseVisualizer):
         if num_images_to_plot == 0:
             raise ValueError(f"No images to plot for attack '{attack_name}'.")
         
-        selected_adv_examples_single = adv_examples_list[-num_images_to_plot:]
+        selected_adv_examples_single = random.sample(adv_examples_list, num_images_to_plot)
 
         selected_substitute_predictions = []
         model_device = getattr(stolen_model, 'device', torch.device('cpu'))
@@ -601,7 +602,7 @@ class AttackVisualizer(BaseVisualizer):
                                       umap_neighbors: int = 15,
                                       umap_min_dist: float = 0.1,
                                       frame_interval: int = 200,
-                                      max_plot_queries_animation: int = 200, 
+                                      max_plot_queries: int = 200, 
                                       max_plot_benign_queries: Optional[int] = None,
                                       filename: Optional[str] = None,
                                       animation_writer: str = 'pillow', 
@@ -618,7 +619,7 @@ class AttackVisualizer(BaseVisualizer):
             umap_neighbors: Number of neighbors for UMAP
             umap_min_dist: Minimum distance for UMAP
             frame_interval: Interval between frames in milliseconds
-            max_plot_queries_animation: Maximum number of attack queries to plot in animation
+            max_plot_queries: Maximum number of attack queries to plot in animation
             max_plot_benign_queries: Maximum number of benign queries to plot in animation
             filename: Name of the output file (without path)
             animation_writer: Writer for the animation (e.g., 'pillow', 'ffmpeg')
@@ -631,7 +632,7 @@ class AttackVisualizer(BaseVisualizer):
 
         plot_data = self._prepare_visualization_data(
             model, attack, test_loader, benign_queries_tensor,
-            max_reference_samples, max_plot_queries_animation, max_plot_benign_queries
+            max_reference_samples, max_plot_queries, max_plot_benign_queries
         )
         
         reference_X_flat = plot_data['reference_X_flat']
