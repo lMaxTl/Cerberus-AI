@@ -43,21 +43,48 @@ class AttackVisualizer(BaseVisualizer):
         super().__init__(output_dir=output_dir, **kwargs)
         logger.info(f"Initialized AttackVisualizer")
 
-    def _extract_individual_queries_from_history(self, query_history: List[Dict[str, Any]]) -> List[torch.Tensor]:
+    def _extract_individual_queries_from_history(self, query_history: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
-        Extracts all individual input samples from a query history where entries might be batches.
-        Returns a list of individual sample tensors (on CPU).
+        Extracts all individual query information from a query history.
+        If a query_entry represents a batch (e.g. from query_target), it splits it.
+        If a query_entry is already an individual adversarial example (from store_adversarial_example),
+        it's passed through.
+        Returns a list of dictionaries, each representing an individual query/sample.
         """
-        individual_samples = []
+        individual_query_infos = []
         if not query_history:
-            return individual_samples
+            return individual_query_infos
             
         for query_entry in query_history:
-            batch_inputs_tensor = query_entry.get('inputs')
-            if batch_inputs_tensor is not None and isinstance(batch_inputs_tensor, torch.Tensor):
+            if query_entry.get('is_adversarial_example', False):
+                individual_query_infos.append(query_entry)
+            elif 'inputs' in query_entry and isinstance(query_entry['inputs'], torch.Tensor):
+                # This entry likely comes from query_target and 'inputs' is a batch
+                batch_inputs_tensor = query_entry['inputs'] 
+                
+                # Replicate other relevant info from the batch entry for each individual sample
+                # For example, 'timestamp', 'query_time' might be the same for all in batch
+                base_info_for_split_queries = {
+                    k: v for k, v in query_entry.items() 
+                    if k not in ['inputs', 'inputs_shape', 'outputs_predictions', 'outputs_confidences']
+                }
+                # Add flags to distinguish them if necessary
+                base_info_for_split_queries['is_from_batched_query'] = True 
+                base_info_for_split_queries['is_adversarial_example'] = False 
+
+
                 for i in range(batch_inputs_tensor.shape[0]):
-                    individual_samples.append(batch_inputs_tensor[i].cpu().clone()) 
-        return individual_samples
+                    individual_query_info = base_info_for_split_queries.copy()
+                    individual_query_info['inputs'] = batch_inputs_tensor[i].cpu().clone() 
+                    # Optional: Store original batch index or other specific info
+                    # individual_query_info['original_batch_index'] = i 
+                    individual_query_infos.append(individual_query_info)
+            else:
+                logger.warning(f"Skipping query_entry in _extract_individual_queries_from_history: "
+                               f"Unsupported structure or missing 'inputs'. Keys: {list(query_entry.keys())}")
+        
+        logger.debug(f"Extracted {len(individual_query_infos)} individual query infos from {len(query_history)} history entries.")
+        return individual_query_infos
 
     def plot_query_distribution(
         self, 
@@ -80,6 +107,7 @@ class AttackVisualizer(BaseVisualizer):
         """
         query_history = attack.get_query_history()
         stolen_model = attack.get_stolen_model()
+        original_model = attack.target_model
         attack_name = attack.get_attack_info().get('attack_name')
 
         if not query_history:
@@ -93,24 +121,26 @@ class AttackVisualizer(BaseVisualizer):
             raise ValueError(f"No individual queries found in query history for attack '{attack_name}'.")
 
         if data_name.upper() == 'MNIST':
-            return self._plot_mnist_queries(all_individual_queries, stolen_model, attack_name, filename, **kwargs)
+            return self._plot_mnist_queries(all_individual_queries, stolen_model, original_model, attack_name, filename, **kwargs)
         else:
             return self._plot_query_pca(all_individual_queries, attack_name, filename, **kwargs)
-
+        
     def _plot_mnist_queries(
         self, 
-        adv_examples_list: List[torch.Tensor], 
-        stolen_model: ModelInterface, 
+        query_samples: List[Dict[str, Any]], 
+        stolen_model: ModelInterface,
+        original_model: ModelInterface,
         attack_name: str, 
         filename: Optional[str] = None,
         **kwargs
     ) -> str:
         """
-        Visualize MNIST adversarial examples with predictions.
+        Visualize MNIST adversarial examples with original images and predictions.
         
         Args:
-            adv_examples_list: List of adversarial example images
+            query_samples: List of query information dictionaries
             stolen_model: Stolen model
+            original_model: Original target model
             attack_name: Name of the attack
             filename: Name of the output file (without path)
             **kwargs: Additional keyword arguments for plotting
@@ -118,49 +148,121 @@ class AttackVisualizer(BaseVisualizer):
         Returns:
             Path to the saved visualization
         """
-        num_images_to_plot = min(25, len(adv_examples_list))
-        if num_images_to_plot == 0:
-            raise ValueError(f"No images to plot for attack '{attack_name}'.")
+        # Filter for adversarial examples
+        adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
         
-        selected_adv_examples_single = random.sample(adv_examples_list, num_images_to_plot)
-
-        selected_substitute_predictions = []
-        model_device = getattr(stolen_model, 'device', torch.device('cpu'))
-        for single_img_tensor_chw in selected_adv_examples_single:
-            img_for_pred = single_img_tensor_chw.unsqueeze(0).to(model_device)
-            with torch.no_grad():
-                pred_labels, _ = stolen_model.predict(img_for_pred)
-            selected_substitute_predictions.append(pred_labels[0])
-
-        fig, axes = plt.subplots(5, 5, figsize=kwargs.get('figsize', (10, 10)))
-        axes = axes.flatten()
-        
-        for i, img_tensor_chw in enumerate(selected_adv_examples_single):
-            img_cpu = img_tensor_chw.cpu()
-            if img_cpu.shape[0] == 1: 
-                img_display = img_cpu.squeeze(0)
-            elif img_cpu.ndim == 2:
-                img_display = img_cpu
-            else: 
-                raise ValueError(f"Unexpected image shape: {img_cpu.shape}. Expected (C,H,W) or (H,W).")
-                
-            try: 
-                axes[i].imshow(self.to_numpy(img_display), cmap='gray')
-            except Exception as e_imshow:
-                raise ValueError(f"Error displaying image: {e_imshow}. Image shape: {img_display.shape}")
+        if not adv_examples:
+            logger.warning("No adversarial examples found in query history. Falling back to regular queries.")
+            # Fall back to regular queries if no adversarial examples are found
+            regular_queries = [q for q in query_samples if 'inputs' in q]
+            if not regular_queries:
+                raise ValueError(f"No suitable images to plot for attack '{attack_name}'.")
             
-            axes[i].axis('off')
-            axes[i].set_title(f'Pred: {selected_substitute_predictions[i].item()}')
+            num_images_to_plot = min(5, len(regular_queries))
+            selected_queries = random.sample(regular_queries, num_images_to_plot)
+            
+            fig, axes = plt.subplots(num_images_to_plot, 1, figsize=kwargs.get('figsize', (10, 2*num_images_to_plot)))
+            if num_images_to_plot == 1:
+                axes = [axes]
+            
+            for i, query in enumerate(selected_queries):
+                img_tensor = query['inputs']
+                img_cpu = img_tensor.cpu()
+                
+                if img_cpu.shape[0] == 1: 
+                    img_display = img_cpu.squeeze(0)
+                elif img_cpu.ndim == 2:
+                    img_display = img_cpu
+                else: 
+                    raise ValueError(f"Unexpected image shape: {img_cpu.shape}. Expected (C,H,W) or (H,W).")
+                
+                # Get current predictions from both models
+                img_for_pred = img_tensor.unsqueeze(0).to(stolen_model.device)
+                with torch.no_grad():
+                    stolen_pred, _ = stolen_model.predict(img_for_pred)
+                    original_pred, _ = original_model.predict(img_for_pred)
+                
+                axes[i].imshow(self.to_numpy(img_display), cmap='gray')
+                axes[i].set_title(f'Substitute Model Pred: {stolen_pred[0].item()}, Original Model Pred: {original_pred[0].item()}')
+                axes[i].axis('off')
+            
+            plt.suptitle(f'Regular queries from {attack_name} (no adversarial examples found)', fontsize=16)
+            plt.tight_layout(rect=[0, 0.03, 1, 0.95])
+            
+            return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_regular_queries.png')
         
-        for i in range(num_images_to_plot, 25): axes[i].axis('off')
-        plt.suptitle(f'Examples for queries from {attack_name} (max. {num_images_to_plot})', fontsize=16)
+        # Process adversarial examples
+        num_examples_to_plot = min(5, len(adv_examples))
+        selected_examples = random.sample(adv_examples, num_examples_to_plot)
+        
+        fig, axes = plt.subplots(num_examples_to_plot, 3, figsize=kwargs.get('figsize', (15, 3*num_examples_to_plot)))
+        if num_examples_to_plot == 1:
+            axes = [axes]
+        
+        for i, example in enumerate(selected_examples):
+            # Extract data from the example
+            original_img = example.get('original_image')
+            adversarial_img = example.get('adversarial_image')
+            creation_time_pred = example.get('creation_time_prediction')
+            
+            # Display original image
+            if original_img is not None:
+                img_cpu = original_img.cpu()
+                if img_cpu.shape[0] == 1: 
+                    img_display = img_cpu.squeeze(0)
+                elif img_cpu.ndim == 2:
+                    img_display = img_cpu
+                else: 
+                    raise ValueError(f"Unexpected image shape: {img_cpu.shape}. Expected (C,H,W) or (H,W).")
+                
+                axes[i, 0].imshow(self.to_numpy(img_display), cmap='gray')
+                axes[i, 0].set_title('Original Image')
+                axes[i, 0].axis('off')
+            
+            # Display adversarial image
+            if adversarial_img is not None:
+                img_cpu = adversarial_img.cpu()
+                if img_cpu.shape[0] == 1: 
+                    img_display = img_cpu.squeeze(0)
+                elif img_cpu.ndim == 2:
+                    img_display = img_cpu
+                else: 
+                    raise ValueError(f"Unexpected image shape: {img_cpu.shape}. Expected (C,H,W) or (H,W).")
+                
+                axes[i, 1].imshow(self.to_numpy(img_display), cmap='gray')
+                creation_pred_str = f"Pred at creation: {creation_time_pred}" if creation_time_pred is not None else "No creation-time prediction"
+                axes[i, 1].set_title(f'Adversarial Example\n{creation_pred_str}')
+                axes[i, 1].axis('off')
+                
+                # Get current predictions from both models
+                img_for_pred = adversarial_img.unsqueeze(0).to(stolen_model.device)
+                with torch.no_grad():
+                    stolen_pred, _ = stolen_model.predict(img_for_pred)
+                    original_pred, _ = original_model.predict(img_for_pred)
+                
+                # Display difference image
+                if original_img is not None:
+                    diff_img = torch.abs(adversarial_img - original_img)
+                    diff_cpu = diff_img.cpu()
+                    if diff_cpu.shape[0] == 1: 
+                        diff_display = diff_cpu.squeeze(0)
+                    elif diff_cpu.ndim == 2:
+                        diff_display = diff_cpu
+                    else: 
+                        raise ValueError(f"Unexpected image shape: {diff_cpu.shape}. Expected (C,H,W) or (H,W).")
+                    
+                    axes[i, 2].imshow(self.to_numpy(diff_display), cmap='hot')
+                    axes[i, 2].set_title(f'Difference\nCurrent Sub Pred: {stolen_pred[0].item()}\nCurrent Orig Pred: {original_pred[0].item()}')
+                    axes[i, 2].axis('off')
+        
+        plt.suptitle(f'Adversarial Examples from {attack_name}', fontsize=16)
         plt.tight_layout(rect=[0, 0.03, 1, 0.95])
         
-        return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_queried_mnist_examples.png')
+        return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_adversarial_examples.png')
 
     def _plot_query_pca(
         self, 
-        inputs_list: List[torch.Tensor], 
+        query_samples: List[Dict[str, Any]], 
         attack_name: str, 
         filename: Optional[str] = None,
         **kwargs
@@ -169,7 +271,7 @@ class AttackVisualizer(BaseVisualizer):
         Visualize query distribution using PCA.
         
         Args:
-            inputs_list: List of queries
+            query_samples: List of query information dictionaries
             attack_name: Name of the attack
             filename: Name of the output file (without path)
             **kwargs: Additional keyword arguments for plotting
@@ -177,6 +279,15 @@ class AttackVisualizer(BaseVisualizer):
         Returns:
             Path to the saved visualization
         """
+        # Extract input tensors from query samples
+        inputs_list = []
+        for query in query_samples:
+            if 'is_adversarial_example' in query and query['is_adversarial_example']:
+                if 'adversarial_image' in query:
+                    inputs_list.append(query['adversarial_image'])
+            elif 'inputs' in query:
+                inputs_list.append(query['inputs'])
+        
         if not inputs_list:
             raise ValueError(f"No inputs found for PCA plot of attack '{attack_name}'.")
 
@@ -382,6 +493,12 @@ class AttackVisualizer(BaseVisualizer):
         logger.debug(f"{ref_X.shape[0]} reference samples extracted.")
         return ref_X, ref_y
 
+    def _get_input_tensor_from_query_info(self, query_info: Dict[str, Any]) -> Optional[torch.Tensor]:
+        """Helper to get the relevant input tensor from a query_info dictionary."""
+        if query_info.get('is_adversarial_example', False):
+            return query_info.get('adversarial_image')
+        else:
+            return query_info.get('inputs')
 
     def _prepare_visualization_data(
         self,
@@ -397,75 +514,94 @@ class AttackVisualizer(BaseVisualizer):
         Prepares all data needed for PCA and UMAP visualizations.
         Limits the number of attack and benign queries included for UMAP fitting and plotting.
         """
-        logger.debug(f"Starting _prepare_visualization_data: max_ref={max_reference_samples}, max_attack={max_plot_queries}, max_benign={max_plot_benign_queries}")
+        attack_name = attack.get_attack_info().get('attack_name', 'UnknownAttack')
+        logger.debug(f"Preparing visualization data for {attack_name}: max_ref={max_reference_samples}, "
+                     f"max_attack_plot={max_plot_queries}, max_benign_plot={max_plot_benign_queries}")
 
+        # 1. Extract Reference Data (from test_loader)
         reference_X_tensor_cpu, reference_y_true_tensor_cpu = self._extract_data_and_labels(
             test_loader, max_samples=max_reference_samples
         )
-        reference_X_orig_shape = self.to_numpy(reference_X_tensor_cpu)
-        reference_y_true = self.to_numpy(reference_y_true_tensor_cpu)
-        reference_X_flat = reference_X_orig_shape.reshape(reference_X_orig_shape.shape[0], -1)
-        logger.debug(f"Referenzdaten (AttackVisualizer): X_flat {reference_X_flat.shape}, y_true {reference_y_true.shape}")
+        reference_X_orig_shape_np = self.to_numpy(reference_X_tensor_cpu) # (N, C, H, W) or (N,D)
+        reference_y_true_np = self.to_numpy(reference_y_true_tensor_cpu) # (N,)
+        reference_X_flat_np = reference_X_orig_shape_np.reshape(reference_X_orig_shape_np.shape[0], -1)
+        logger.debug(f"Reference data: X_orig {reference_X_orig_shape_np.shape}, X_flat {reference_X_flat_np.shape}, y_true {reference_y_true_np.shape}")
 
+        # 2. Extract and Limit Attack Query Data
         query_history = attack.get_query_history()
-        if query_history: 
-            query_history.sort(key=lambda q: q.get('timestamp', float('inf')))
+        if query_history: # Sort by timestamp for consistent animation if timestamps exist
+            query_history.sort(key=lambda q: q.get('timestamp', float('inf'))) 
         
-        all_individual_attack_queries_list_chw = self._extract_individual_queries_from_history(query_history)
-
-        if max_plot_queries is not None and len(all_individual_attack_queries_list_chw) > max_plot_queries:
-            logger.info(f"Limiting attack queries for plot/UMAP from {len(all_individual_attack_queries_list_chw)} to the last {max_plot_queries}.")
-            queries_to_plot_chw = all_individual_attack_queries_list_chw[-max_plot_queries:]
-        else:
-            queries_to_plot_chw = all_individual_attack_queries_list_chw
+        # Get all individual query_info dicts from history
+        all_individual_query_infos = self._extract_individual_queries_from_history(query_history)
         
-        num_features = reference_X_flat.shape[1]
-        if queries_to_plot_chw:
-            queries_X_orig_shape = torch.stack(queries_to_plot_chw).cpu().numpy()
-            queries_X_flat = queries_X_orig_shape.reshape(queries_X_orig_shape.shape[0], -1)
+        # Select queries to plot based on max_plot_queries (takes the LATEST ones)
+        if max_plot_queries is not None and len(all_individual_query_infos) > max_plot_queries:
+            logger.info(f"Limiting attack queries for visualization from {len(all_individual_query_infos)} to the last {max_plot_queries}.")
+            queries_info_to_plot = all_individual_query_infos[-max_plot_queries:]
         else:
-            queries_X_orig_shape = np.array([]).reshape(0, *reference_X_orig_shape.shape[1:])
-            queries_X_flat = np.array([]).reshape(0, num_features)
-        logger.debug(f"Attack queries (limited): orig {queries_X_orig_shape.shape}, flat {queries_X_flat.shape}")
+            queries_info_to_plot = all_individual_query_infos
+        
+        # Extract the actual input tensors from the selected query_info dicts
+        queries_X_orig_list_for_plot = []
+        for qi in queries_info_to_plot:
+            input_tensor = self._get_input_tensor_from_query_info(qi)
+            if input_tensor is not None:
+                queries_X_orig_list_for_plot.append(input_tensor.cpu()) 
 
-        benign_queries_X_orig_shape = np.array([]).reshape(0, *reference_X_orig_shape.shape[1:])
-        benign_queries_X_flat = np.array([]).reshape(0, num_features)
+        num_features = reference_X_flat_np.shape[1]
+        if queries_X_orig_list_for_plot:
+            # Stack to create a batch: (Num_Selected_Queries, C, H, W) or (Num_Selected_Queries, D)
+            queries_X_orig_shape_np = torch.stack(queries_X_orig_list_for_plot).numpy()
+            queries_X_flat_np = queries_X_orig_shape_np.reshape(queries_X_orig_shape_np.shape[0], -1)
+        else:
+            # Ensure correct empty shape if no queries
+            empty_orig_shape = (0, *reference_X_orig_shape_np.shape[1:]) if reference_X_orig_shape_np.ndim > 1 else (0, num_features)
+            queries_X_orig_shape_np = np.array([]).reshape(empty_orig_shape)
+            queries_X_flat_np = np.array([]).reshape(0, num_features)
+        logger.debug(f"Attack queries for plot (limited): orig {queries_X_orig_shape_np.shape}, flat {queries_X_flat_np.shape}")
+
+        # 3. Prepare Benign Query Data (if provided)
+        benign_queries_X_orig_shape_np = np.array([]).reshape(0, *reference_X_orig_shape_np.shape[1:])
+        benign_queries_X_flat_np = np.array([]).reshape(0, num_features)
         if benign_queries_tensor is not None and benign_queries_tensor.shape[0] > 0:
-            benign_queries_np_orig_shape = self.to_numpy(benign_queries_tensor)
+            benign_np_temp = self.to_numpy(benign_queries_tensor)
             
-            if max_plot_benign_queries is not None and benign_queries_np_orig_shape.shape[0] > max_plot_benign_queries:
-                logger.info(f"Limiting benign queries for plot/UMAP from {benign_queries_np_orig_shape.shape[0]} to the last {max_plot_benign_queries}.")
-                benign_queries_X_orig_shape = benign_queries_np_orig_shape[-max_plot_benign_queries:]
+            if max_plot_benign_queries is not None and benign_np_temp.shape[0] > max_plot_benign_queries:
+                logger.info(f"Limiting benign queries for plot from {benign_np_temp.shape[0]} to the last {max_plot_benign_queries}.")
+                benign_queries_X_orig_shape_np = benign_np_temp[-max_plot_benign_queries:]
             else:
-                benign_queries_X_orig_shape = benign_queries_np_orig_shape
+                benign_queries_X_orig_shape_np = benign_np_temp
             
-            benign_queries_X_flat = benign_queries_X_orig_shape.reshape(benign_queries_X_orig_shape.shape[0], -1)
-        logger.debug(f"Benign queries (limited): orig {benign_queries_X_orig_shape.shape}, flat {benign_queries_X_flat.shape}")
+            benign_queries_X_flat_np = benign_queries_X_orig_shape_np.reshape(benign_queries_X_orig_shape_np.shape[0], -1)
+        logger.debug(f"Benign queries for plot (limited): orig {benign_queries_X_orig_shape_np.shape}, flat {benign_queries_X_flat_np.shape}")
 
-        reference_y_pred = self._get_predictions(model, reference_X_orig_shape)
-        queries_y_pred = self._get_predictions(model, queries_X_orig_shape) if queries_X_orig_shape.shape[0] > 0 else np.array([])
-        benign_y_pred = self._get_predictions(model, benign_queries_X_orig_shape) if benign_queries_X_orig_shape.shape[0] > 0 else np.array([])
-        logger.debug(f"Prediction: ref {reference_y_pred.shape}, query {queries_y_pred.shape}, benign {benign_y_pred.shape}")
+        # 4. Get Model Predictions (for coloring points in UMAP/PCA)
+        reference_y_pred_np = self._get_predictions(model, reference_X_orig_shape_np)
+        queries_y_pred_np = self._get_predictions(model, queries_X_orig_shape_np) if queries_X_orig_shape_np.shape[0] > 0 else np.array([])
+        benign_y_pred_np = self._get_predictions(model, benign_queries_X_orig_shape_np) if benign_queries_X_orig_shape_np.shape[0] > 0 else np.array([])
+        logger.debug(f"Predictions: ref {reference_y_pred_np.shape}, query {queries_y_pred_np.shape}, benign {benign_y_pred_np.shape}")
 
-        combined_parts_for_reduction = [reference_X_flat]
-        if queries_X_flat.shape[0] > 0: combined_parts_for_reduction.append(queries_X_flat)
-        if benign_queries_X_flat.shape[0] > 0: combined_parts_for_reduction.append(benign_queries_X_flat)
+        # 5. Combine data for dimensionality reduction (UMAP/PCA fitting)
+        combined_parts_for_reduction = [reference_X_flat_np] 
+        if queries_X_flat_np.shape[0] > 0: combined_parts_for_reduction.append(queries_X_flat_np)
+        if benign_queries_X_flat_np.shape[0] > 0: combined_parts_for_reduction.append(benign_queries_X_flat_np)
         
-        combined_X_for_reduction = np.vstack(combined_parts_for_reduction) if combined_parts_for_reduction else np.array([]).reshape(0,num_features)
-        logger.debug(f"Data for reduction: {combined_X_for_reduction.shape}")
-
+        combined_X_for_reduction_np = np.vstack(combined_parts_for_reduction) if combined_parts_for_reduction else np.array([]).reshape(0,num_features)
+        logger.debug(f"Data for dimensionality reduction fitting: {combined_X_for_reduction_np.shape}")
+        
         return {
-            'reference_X_orig_shape': reference_X_orig_shape,
-            'reference_X_flat': reference_X_flat,
-            'reference_y_true': reference_y_true,
-            'reference_y_pred': reference_y_pred,
-            'queries_X_flat': queries_X_flat, 
-            'queries_X_orig_shape': queries_X_orig_shape, 
-            'queries_y_pred': queries_y_pred,
-            'benign_queries_X_flat': benign_queries_X_flat,
-            'benign_queries_X_orig_shape': benign_queries_X_orig_shape,
-            'benign_y_pred': benign_y_pred,
-            'combined_X_for_reduction': combined_X_for_reduction
+            'reference_X_orig_shape': reference_X_orig_shape_np,
+            'reference_X_flat': reference_X_flat_np,
+            'reference_y_true': reference_y_true_np,
+            'reference_y_pred': reference_y_pred_np,
+            'queries_X_flat': queries_X_flat_np,
+            'queries_X_orig_shape': queries_X_orig_shape_np, 
+            'queries_y_pred': queries_y_pred_np,
+            'benign_queries_X_flat': benign_queries_X_flat_np, 
+            'benign_queries_X_orig_shape': benign_queries_X_orig_shape_np,
+            'benign_y_pred': benign_y_pred_np,
+            'combined_X_for_reduction': combined_X_for_reduction_np 
         }
     
     def plot_umap_projection(self,
