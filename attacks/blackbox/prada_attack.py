@@ -299,10 +299,28 @@ class PradaAttack(BaseAttack):
                         data_range=self.data_range,  
                         device=self.device                
                     )
+
+                    # Get prediction from substitute model for the adversarial example
+                    with torch.no_grad():
+                        adv_pred, _ = self.stolen_model.predict(x_adv_sample)
+                        adv_pred_scalar = adv_pred[0].item()
+
+                    # Store information about the adversarial example
+                    self.store_adversarial_example(
+                        original_image=x_orig_sample.squeeze(0),
+                        adversarial_image=x_adv_sample.squeeze(0),
+                        creation_time_prediction=adv_pred_scalar,
+                        original_class=y_orig_label_scalar,
+                        target_class=y_target_scalar,
+                        epsilon=self.epsilon_mifgsm,
+                        num_iterations=self.num_iter_mifgsm
+                    )
+
+
+
                     batch_synthetic_for_this_input_batch.append(x_adv_sample.squeeze(0).cpu())
             
-            if batch_synthetic_for_this_input_batch:
-                synthetic_samples_list.append(torch.stack(batch_synthetic_for_this_input_batch, dim=0))
+            synthetic_samples_list.append(torch.stack(batch_synthetic_for_this_input_batch, dim=0))
 
         substitute_nn_model.train() # Zurück in den Train-Modus
 

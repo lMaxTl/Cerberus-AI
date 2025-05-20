@@ -5,3 +5,5 @@ This module contains defense mechanisms and strategies that can be employed
 to protect against model stealing attacks.
 """
 from .prada_defense import PradaDefense
+from .prada_client_defense import PradaClientDefense
+from .fdinet_defense import FDINetDefense

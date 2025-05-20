@@ -186,7 +186,7 @@ class BaseAttack(AttackInterface):
                 'query_time': end_time - start_time,
                 #'outputs_predictions': predictions.cpu().clone(), 
                 #'outputs_confidences': confidences.cpu().clone() if confidences is not None else None, 
-                'distributed': True
+                'distributed': True                
             }
             self.query_history.append(query_info)
             
@@ -325,3 +325,51 @@ class BaseAttack(AttackInterface):
             'metrics': self.metrics,
             'device': str(self.device)
         }
+    
+    def store_adversarial_example(
+        self,
+        original_image: torch.Tensor,
+        adversarial_image: torch.Tensor,
+        creation_time_prediction: int,
+        original_class: Optional[int] = None,
+        target_class: Optional[int] = None,
+        **additional_info
+    ) -> None:
+        """
+        Store information about an adversarial example in the query history.
+        
+        Args:
+            original_image: The original image tensor
+            adversarial_image: The adversarial example tensor
+            creation_time_prediction: The prediction of the substitute model at creation time
+            original_class: The original class of the image (if known)
+            target_class: The target class for the adversarial example (if applicable)
+            **additional_info: Additional information to store
+        """
+        if not hasattr(self, 'store_query_history') or not self.store_query_history:
+            logger.warning("Query history storage is disabled. Cannot store adversarial example info.")
+            return
+        
+        if not hasattr(self, 'query_history'):
+            logger.warning("No query_history attribute found. Cannot store adversarial example info.")
+            return
+        
+        # Create entry for the adversarial example
+        query_info = {
+            'timestamp': time.time(),
+            'is_adversarial_example': True,
+            'original_image': original_image.cpu().clone() if original_image is not None else None,
+            'adversarial_image': adversarial_image.cpu().clone() if adversarial_image is not None else None,
+            'creation_time_prediction': creation_time_prediction,
+            'original_class': original_class,
+            'target_class': target_class,
+            **additional_info
+        }
+        
+        self.query_history.append(query_info)
+        
+        # Limit history size if applicable
+        if hasattr(self, 'max_query_history') and len(self.query_history) > self.max_query_history:
+            self.query_history = self.query_history[-self.max_query_history:]
+        
+        logger.debug("Stored adversarial example information in query history.")
