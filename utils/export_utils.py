@@ -2,6 +2,7 @@ import json
 import os
 import csv
 import logging
+import copy # Added import
 from typing import Dict, Any, List, Union
 import numpy as np
 import pandas as pd
@@ -31,14 +32,24 @@ class NpEncoder(json.JSONEncoder):
 def export_results_to_json(results: Dict[str, Any], filepath: str) -> None:
     """
     Exports the experiment results to a JSON file.
+    Modifies 'benign_queries' in phases to include only the first 3 and last 3 elements if longer than 6.
 
     Args:
         results (Dict[str, Any]): The experiment results dictionary.
         filepath (str): The path to the JSON file where results will be saved.
     """
     try:
+        results_to_export = copy.deepcopy(results)
+
+        phases = results_to_export.get('phases', {})
+        for phase_name, phase_data in phases.items():
+            if isinstance(phase_data, dict) and 'benign_queries' in phase_data:
+                bq_list = phase_data['benign_queries']
+                if isinstance(bq_list, list) and len(bq_list) > 6:
+                    results_to_export['phases'][phase_name]['benign_queries'] = bq_list[:3] + bq_list[-3:]
+
         with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(results, f, indent=2, cls=NpEncoder, ensure_ascii=False)
+            json.dump(results_to_export, f, indent=2, cls=NpEncoder, ensure_ascii=False)
         logger.info(f"Results successfully exported to JSON: {filepath}")
     except IOError as e:
         logger.error(f"Error writing JSON results to {filepath}: {e}")
