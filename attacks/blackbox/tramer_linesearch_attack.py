@@ -302,6 +302,27 @@ class TramerLineSearchAttack(BaseAttack):
             
             # Generate adversarial examples using the temporary substitute
             x_adv_batch = self._generate_ifgsm_examples(temp_model, x_batch, y_batch)
+
+            # iterate over the generated adversarial examples
+            for i in range(x_adv_batch.size(0)):
+                x_adv_sample = x_adv_batch[i:i+1]
+                x_orig_sample = x_batch[i:i+1]
+                y_orig_label_scalar = y_batch[i].item()
+                
+                # Get prediction from substitute model for the adversarial example
+                with torch.no_grad():
+                    adv_pred, _ = self.stolen_model.predict(x_adv_sample)
+                    adv_pred_scalar = adv_pred[0].item()
+
+                # Store information about the adversarial example
+                self.store_adversarial_example(
+                    original_image=x_orig_sample.squeeze(0),
+                    adversarial_image=x_adv_sample.squeeze(0),
+                    creation_time_prediction=adv_pred_scalar,
+                    original_class=y_orig_label_scalar,
+                    epsilon=self.epsilon_mifgsm,
+                    num_iterations=self.num_iter_mifgsm
+                )
             
             # Add generated samples, respecting the budget limit
             samples_to_add = min(x_adv_batch.size(0), num_boundary_queries_target - num_boundary_generated)
