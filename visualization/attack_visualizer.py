@@ -152,49 +152,19 @@ class AttackVisualizer(BaseVisualizer):
         adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
         
         if not adv_examples:
-            logger.warning("No adversarial examples found in query history. Falling back to regular queries.")
-            # Fall back to regular queries if no adversarial examples are found
-            regular_queries = [q for q in query_samples if 'inputs' in q]
-            if not regular_queries:
-                raise ValueError(f"No suitable images to plot for attack '{attack_name}'.")
-            
-            num_images_to_plot = min(5, len(regular_queries))
-            selected_queries = random.sample(regular_queries, num_images_to_plot)
-            
-            fig, axes = plt.subplots(num_images_to_plot, 1, figsize=kwargs.get('figsize', (10, 2*num_images_to_plot)))
-            if num_images_to_plot == 1:
-                axes = [axes]
-            
-            for i, query in enumerate(selected_queries):
-                img_tensor = query['inputs']
-                img_cpu = img_tensor.cpu()
-                
-                if img_cpu.shape[0] == 1: 
-                    img_display = img_cpu.squeeze(0)
-                elif img_cpu.ndim == 2:
-                    img_display = img_cpu
-                else: 
-                    raise ValueError(f"Unexpected image shape: {img_cpu.shape}. Expected (C,H,W) or (H,W).")
-                
-                # Get current predictions from both models
-                img_for_pred = img_tensor.unsqueeze(0).to(stolen_model.device)
-                with torch.no_grad():
-                    stolen_pred, _ = stolen_model.predict(img_for_pred)
-                    original_pred, _ = original_model.predict(img_for_pred)
-                
-                axes[i].imshow(self.to_numpy(img_display), cmap='gray')
-                axes[i].set_title(f'Substitute Model Pred: {stolen_pred[0].item()}, Original Model Pred: {original_pred[0].item()}')
-                axes[i].axis('off')
-            
-            plt.suptitle(f'Regular queries from {attack_name} (no adversarial examples found)', fontsize=16)
-            plt.tight_layout(rect=[0, 0.03, 1, 0.95])
-            
-            return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_regular_queries.png')
+            raise ValueError(f"No adversarial examples found in query samples for attack '{attack_name}'.")
         
         # Process adversarial examples
         num_examples_to_plot = min(5, len(adv_examples))
-        selected_examples = random.sample(adv_examples, num_examples_to_plot)
-        
+        # First sample is the first adversarial example
+        selected_examples = [adv_examples[0]]
+
+        # then num_examples_to_plot-2 random samples
+        selected_examples.extend(random.sample(adv_examples[1:], num_examples_to_plot - 2))
+
+        # Last sample is the last adversarial example
+        selected_examples.append(adv_examples[-1])
+
         fig, axes = plt.subplots(num_examples_to_plot, 3, figsize=kwargs.get('figsize', (15, 3*num_examples_to_plot)))
         if num_examples_to_plot == 1:
             axes = [axes]
