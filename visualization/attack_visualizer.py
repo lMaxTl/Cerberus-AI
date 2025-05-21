@@ -151,7 +151,7 @@ class AttackVisualizer(BaseVisualizer):
         # Filter for adversarial examples
         adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
         
-        if not adv_examples:
+        if not adv_examples or len(adv_examples) < 1:
             raise ValueError(f"No adversarial examples found in query samples for attack '{attack_name}'.")
         
         # Process adversarial examples
@@ -160,7 +160,9 @@ class AttackVisualizer(BaseVisualizer):
         selected_examples = [adv_examples[0]]
 
         # then num_examples_to_plot-2 random samples
-        selected_examples.extend(random.sample(adv_examples[1:], num_examples_to_plot - 2))
+        random_samples_to_select = num_examples_to_plot - 2
+        if random_samples_to_select > 0:
+            selected_examples.extend(random.sample(adv_examples[1:], random_samples_to_select))
 
         # Last sample is the last adversarial example
         selected_examples.append(adv_examples[-1])
