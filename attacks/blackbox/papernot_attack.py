@@ -224,6 +224,26 @@ class PapernotAttack(BaseAttack):
                 # Clip to valid data range
                 min_val, max_val = self.data_range
                 synthetic_batch = torch.clamp(synthetic_batch, min=min_val, max=max_val)
+
+                # iterate over the generated adversarial examples
+                for i in range(synthetic_batch.size(0)):
+                    x_adv_sample = synthetic_batch[i:i+1]
+                    x_orig_sample = inputs_batch[i:i+1]
+                    y_orig_label_scalar = labels_batch[i].item()
+                    
+                    # Get prediction from substitute model for the adversarial example
+                    with torch.no_grad():
+                        adv_pred, _ = self.stolen_model.predict(x_adv_sample)
+                        adv_pred_scalar = adv_pred[0].item()
+
+                    # Store information about the adversarial example
+                    self.store_adversarial_example(
+                        original_image=x_orig_sample.squeeze(0),
+                        adversarial_image=x_adv_sample.squeeze(0),
+                        creation_time_prediction=adv_pred_scalar,
+                        original_class=y_orig_label_scalar,
+                        epsilon=self.jacobian_step_size
+                    )
                 
                 new_synthetic_points_list.append(synthetic_batch.detach())
             

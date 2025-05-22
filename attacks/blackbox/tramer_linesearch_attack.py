@@ -320,8 +320,8 @@ class TramerLineSearchAttack(BaseAttack):
                     adversarial_image=x_adv_sample.squeeze(0),
                     creation_time_prediction=adv_pred_scalar,
                     original_class=y_orig_label_scalar,
-                    epsilon=self.epsilon_mifgsm,
-                    num_iterations=self.num_iter_mifgsm
+                    epsilon=self.boundary_attack_params.get('epsilon', 0.1),
+                    num_iterations=self.boundary_attack_params.get('num_iter', 10)
                 )
             
             # Add generated samples, respecting the budget limit
