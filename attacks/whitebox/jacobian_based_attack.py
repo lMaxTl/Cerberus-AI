@@ -156,6 +156,27 @@ class JacobianBasedAttack(BaseAttack):
             
             # Generate adversarial examples using IFGSM
             inputs_adv = self._generate_ifgsm_examples(inputs, labels)
+
+            # iterate over the generated adversarial examples
+            for i in range(inputs_adv.size(0)):
+                x_adv_sample = inputs_adv[i:i+1]
+                x_orig_sample = inputs[i:i+1]
+                y_orig_label_scalar = labels[i].item()
+                
+                # Get prediction from substitute model for the adversarial example
+                with torch.no_grad():
+                    adv_pred, _ = self.stolen_model.predict(x_adv_sample)
+                    adv_pred_scalar = adv_pred[0].item()
+
+                # Store information about the adversarial example
+                self.store_adversarial_example(
+                    original_image=x_orig_sample.squeeze(0),
+                    adversarial_image=x_adv_sample.squeeze(0),
+                    creation_time_prediction=adv_pred_scalar,
+                    original_class=y_orig_label_scalar,
+                    epsilon=self.fgsm_epsilon,
+                    num_iterations=10
+                )
             
             # Add to collection
             inputs_to_query = torch.cat((inputs_to_query, inputs_adv), dim=0)
