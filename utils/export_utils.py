@@ -3,6 +3,7 @@ import os
 import csv
 import logging
 import copy # Added import
+import numbers # Added import
 from typing import Dict, Any, List, Union
 import numpy as np
 import pandas as pd
@@ -148,7 +149,11 @@ def export_results_to_markdown(results: Dict[str, Any], filepath: str) -> None:
             f.write(f"# Experiment Report: {results.get('config', {}).get('experiment_name', 'N/A')}\n\n")
             f.write(f"**Experiment ID:** {results.get('experiment_id', 'N/A')}\n")
             f.write(f"**Status:** {results.get('status', 'N/A')}\n")
-            f.write(f"**Total Duration:** {results.get('duration_seconds', 'N/A'):.2f} seconds\n")
+            duration_seconds = results.get('duration_seconds', 'N/A')
+            if isinstance(duration_seconds, numbers.Number):
+                f.write(f"**Total Duration:** {duration_seconds:.2f} seconds\n")
+            else:
+                f.write(f"**Total Duration:** {duration_seconds} seconds\n")
             if 'timestamp' in results:
                  f.write(f"**Timestamp:** {results.get('timestamp')}\n") # Assuming ExperimentRunner adds this
             f.write("\n")
@@ -175,7 +180,11 @@ def export_results_to_markdown(results: Dict[str, Any], filepath: str) -> None:
             f.write("## Overall Metrics\n")
             overall_metrics = results.get('metrics', {})
             if 'target_model_accuracy_on_test' in overall_metrics:
-                f.write(f"- **Target Model Accuracy (Test):** {overall_metrics['target_model_accuracy_on_test']:.2f}%\n")
+                accuracy = overall_metrics['target_model_accuracy_on_test']
+                if isinstance(accuracy, numbers.Number):
+                    f.write(f"- **Target Model Accuracy (Test):** {accuracy:.2f}%\n")
+                else:
+                    f.write(f"- **Target Model Accuracy (Test):** {accuracy}\n")
             f.write("\n")
 
             if 'phases' in results:
@@ -184,14 +193,18 @@ def export_results_to_markdown(results: Dict[str, Any], filepath: str) -> None:
                     f.write(f"### Phase: {phase_name.capitalize()}\n")
                     if isinstance(phase_data, dict):
                         f.write(f"- Status: {phase_data.get('status', 'N/A')}\n")
-                        f.write(f"- Duration: {phase_data.get('duration_seconds', 'N/A'):.2f} seconds\n")
+                        phase_duration = phase_data.get('duration_seconds', 'N/A')
+                        if isinstance(phase_duration, numbers.Number):
+                            f.write(f"- Duration: {phase_duration:.2f} seconds\n")
+                        else:
+                            f.write(f"- Duration: {phase_duration} seconds\n")
                         if 'query_count' in phase_data:
                              f.write(f"- Query Count: {phase_data.get('query_count', 'N/A')}\n")
 
                         if 'metrics' in phase_data and isinstance(phase_data['metrics'], dict):
                             f.write("#### Evaluation Metrics:\n")
                             for metric, value in phase_data['metrics'].items():
-                                if isinstance(value, float):
+                                if isinstance(value, numbers.Number): # Check if value is a number
                                     f.write(f"  - {metric.replace('_', ' ').capitalize()}: {value:.4f}\n")
                                 else:
                                     f.write(f"  - {metric.replace('_', ' ').capitalize()}: {value}\n")
@@ -201,12 +214,31 @@ def export_results_to_markdown(results: Dict[str, Any], filepath: str) -> None:
                             defense_stats = phase_data['defense_metrics']
                             f.write(f"  - Total Queries Monitored: {defense_stats.get('total_queries', 'N/A')}\n")
                             f.write(f"  - Detected Attack Queries: {defense_stats.get('detected_queries', 'N/A')}\n")
-                            f.write(f"  - Detection Rate: {defense_stats.get('detection_rate', 0.0):.2%}\n")
+                            detection_rate = defense_stats.get('detection_rate', 0.0)
+                            if isinstance(detection_rate, numbers.Number):
+                                f.write(f"  - Detection Rate: {detection_rate:.2%}\n")
+                            else:
+                                f.write(f"  - Detection Rate: {detection_rate}\n")
                             summary = defense_stats.get('detection_summary', {})
                             f.write(f"  - TP: {summary.get('tp', 'N/A')}, FP: {summary.get('fp', 'N/A')}, TN: {summary.get('tn', 'N/A')}, FN: {summary.get('fn', 'N/A')}\n")
-                            if 'precision' in defense_stats: f.write(f"  - Precision: {defense_stats['precision']:.4f}\n")
-                            if 'recall' in defense_stats: f.write(f"  - Recall: {defense_stats['recall']:.4f}\n")
-                            if 'f1_score' in defense_stats: f.write(f"  - F1-Score: {defense_stats['f1_score']:.4f}\n")
+                            if 'precision' in defense_stats:
+                                precision = defense_stats['precision']
+                                if isinstance(precision, numbers.Number):
+                                    f.write(f"  - Precision: {precision:.4f}\n")
+                                else:
+                                    f.write(f"  - Precision: {precision}\n")
+                            if 'recall' in defense_stats:
+                                recall = defense_stats['recall']
+                                if isinstance(recall, numbers.Number):
+                                    f.write(f"  - Recall: {recall:.4f}\n")
+                                else:
+                                    f.write(f"  - Recall: {recall}\n")
+                            if 'f1_score' in defense_stats:
+                                f1_score = defense_stats['f1_score']
+                                if isinstance(f1_score, numbers.Number):
+                                    f.write(f"  - F1-Score: {f1_score:.4f}\n")
+                                else:
+                                    f.write(f"  - F1-Score: {f1_score}\n")
                         f.write("\n")
                     else:
                         f.write(f"- Phase data not available or in unexpected format.\n\n")
