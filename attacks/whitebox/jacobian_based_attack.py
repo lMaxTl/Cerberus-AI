@@ -7,6 +7,8 @@ This module provides an implementation of the Jacobian-based Attack for model st
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
+import random
+from attacks.utils.targeted_mifgsm import targeted_mifgsm_attack
 import time
 import logging
 from typing import Any, Dict, List, Optional, Type
@@ -152,33 +154,70 @@ class JacobianBasedAttack(BaseAttack):
                 labels = torch.zeros(inputs.size(0), dtype=torch.long, device=self.device)
             
             inputs = self.resource_manager.to_device(inputs)
-            labels = self.resource_manager.to_device(labels)
-            
-            # Generate adversarial examples using IFGSM
-            inputs_adv = self._generate_ifgsm_examples(inputs, labels)
+            labels = self.resource_manager.to_device(labels) # Keep original labels for y_orig_label_scalar
 
-            # iterate over the generated adversarial examples
-            for i in range(inputs_adv.size(0)):
-                x_adv_sample = inputs_adv[i:i+1]
-                x_orig_sample = inputs[i:i+1]
-                y_orig_label_scalar = labels[i].item()
+            # Get num_classes and data_range from target model
+            num_classes = self.target_model.get_model_info().get('output_classes')
+            if num_classes is None:
+                raise ValueError("Number of output classes not found in target model info.")
+            data_range = self.target_model.get_model_info().get('data_range', (0.0, 1.0))
+
+            adv_examples_list = []
+            for i in range(inputs.size(0)):
+                current_sample = inputs[i:i+1]
+                
+                with torch.no_grad():
+                    original_pred, _ = self.target_model.predict(current_sample)
+                    original_pred_label = original_pred[0].item()
+
+                possible_target_labels = [l for l in range(num_classes) if l != original_pred_label]
+
+                if not possible_target_labels:
+                    logger.warning(f"Skipping sample {i} as no alternative target labels found (num_classes: {num_classes}, original_pred: {original_pred_label}).")
+                    continue
+                
+                selected_target_class_idx = random.choice(possible_target_labels)
+                target_label = torch.tensor([selected_target_class_idx], device=self.device, dtype=torch.long)
+
+                # Generate adversarial example using targeted_mifgsm_attack
+                # Assuming self.target_model.model exists and is the nn.Module
+                adv_sample = targeted_mifgsm_attack(
+                    model=self.target_model.model,
+                    loss_fn=self.loss_fn,
+                    x=current_sample,
+                    target_labels=target_label,
+                    eps=self.fgsm_epsilon,
+                    alpha=self.fgsm_epsilon / 10.0, # or a different alpha like 2/255
+                    steps=10,
+                    decay=1.0,
+                    data_range=data_range,
+                    device=self.device
+                )
                 
                 # Get prediction from substitute model for the adversarial example
                 with torch.no_grad():
-                    adv_pred, _ = self.stolen_model.predict(x_adv_sample)
-                    adv_pred_scalar = adv_pred[0].item()
+                    adv_pred_stolen, _ = self.stolen_model.predict(adv_sample) # adv_sample is (1, C, H, W)
+                    creation_time_pred_scalar = adv_pred_stolen[0].item()
 
-                # Store information about the adversarial example
+                # Store information about the adversarial example immediately
                 self.store_adversarial_example(
-                    original_image=x_orig_sample.squeeze(0),
-                    adversarial_image=x_adv_sample.squeeze(0),
-                    creation_time_prediction=adv_pred_scalar,
-                    original_class=y_orig_label_scalar,
+                    original_image=inputs[i:i+1].squeeze(0), # current_sample is inputs[i:i+1]
+                    adversarial_image=adv_sample.squeeze(0),
+                    creation_time_prediction=creation_time_pred_scalar,
+                    original_class=labels[i].item(), # Original label for the current sample
+                    target_class=selected_target_class_idx, # The class targeted by the attack
                     epsilon=self.fgsm_epsilon,
-                    num_iterations=10
+                    num_iterations=10 # Matching the steps in targeted_mifgsm_attack
                 )
+                adv_examples_list.append(adv_sample)
+
+            if adv_examples_list:
+                inputs_adv = torch.cat(adv_examples_list, dim=0)
+            else:
+                # Create an empty tensor with the correct shape if no adversarial examples were generated
+                inputs_adv = torch.empty((0,) + inputs.shape[1:], dtype=inputs.dtype, device=inputs.device)
             
-            # Add to collection
+            # Add to collection (inputs_adv contains all adversarial examples for the current batch)
             inputs_to_query = torch.cat((inputs_to_query, inputs_adv), dim=0)
         
         # Query the target model for labels
@@ -209,63 +248,6 @@ class JacobianBasedAttack(BaseAttack):
                            f"and received labels ({all_predicted_labels.size(0)})")
         
         return TensorDataset(inputs_to_query.cpu(), all_predicted_labels.cpu())
-    
-    def _generate_ifgsm_examples(self, inputs: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
-        """
-        Generates adversarial examples using IFGSM.
-        
-        Args:
-            inputs: Input data
-            labels: Target labels
-            
-        Returns:
-            Adversarial examples
-        """
-        # Get model info for data range
-        model_info = self.target_model.get_model_info()
-        data_range = model_info.get('data_range', (0.0, 1.0))
-        min_val, max_val = data_range
-        
-        # Parameters for IFGSM
-        epsilon = self.fgsm_epsilon
-        alpha = epsilon / 10.0
-        num_iter = 10
-        
-        # Clone the inputs to avoid modifying the original data
-        x_adv = inputs.clone().detach().to(self.device)
-        
-        # Add small random noise to avoid getting stuck in local minima
-        x_adv = x_adv + torch.empty_like(x_adv).uniform_(-epsilon/2, epsilon/2)
-        x_adv = torch.clamp(x_adv, min_val, max_val)
-        
-        # Perform IFGSM iterations
-        for i in range(num_iter):
-            x_adv.requires_grad_(True)
-            
-            # Forward pass
-            if hasattr(self.target_model, 'model'):
-                outputs = self.target_model.model(x_adv)
-            else:
-                # If target_model doesn't have a direct model attribute, use predict
-                outputs, _ = self.target_model.predict(x_adv)
-            
-            # Compute loss
-            loss = self.loss_fn(outputs, labels)
-            
-            # Backward pass
-            loss.backward()
-            
-            # Get sign of gradient
-            grad_sign = x_adv.grad.sign()
-            
-            # Update adversarial examples
-            x_adv = x_adv.detach() + alpha * grad_sign
-            
-            # Project back to epsilon ball
-            delta = torch.clamp(x_adv - inputs, -epsilon, epsilon)
-            x_adv = torch.clamp(inputs + delta, min_val, max_val)
-        
-        return x_adv.detach()
     
     def get_attack_info(self) -> Dict[str, Any]:
         """
