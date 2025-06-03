@@ -12,7 +12,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from attacks.interfaces.attack_interface import AttackInterface
-from models.interfaces.model_interface import ModelInterface
+from models.base_model import BaseModel
 from core.resource_manager import ResourceManager
 
 logger = logging.getLogger(__name__)
@@ -27,9 +27,9 @@ class BaseAttack(AttackInterface):
     
     def __init__(
         self,
-        target_model: ModelInterface,
+        target_model: BaseModel,
         attack_name: str,
-        substitute_model_class: Type[ModelInterface],
+        substitute_model_class: Type[BaseModel],
         substitute_model_args: Dict[str, Any],
         initial_seed_loader: Optional[DataLoader] = None,
         distributed_attack_manager: Optional[Any] = None,
@@ -78,7 +78,7 @@ class BaseAttack(AttackInterface):
         logger.info(f"Initialized {self.attack_name} targeting {target_model.get_model_info().get('model_name', 'Unknown')} "
                    f"with substitute {self.substitute_model_class.__name__} on device {self.device}")
     
-    def steal_model(self) -> ModelInterface:
+    def steal_model(self) -> BaseModel:
         """
         Executes the model stealing attack.
         
@@ -278,7 +278,7 @@ class BaseAttack(AttackInterface):
         
         return agreement_percentage
     
-    def get_stolen_model(self) -> ModelInterface:
+    def get_stolen_model(self) -> BaseModel:
         """
         Returns the stolen model instance.
         

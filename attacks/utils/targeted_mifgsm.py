@@ -58,6 +58,10 @@ def targeted_mifgsm_attack(
         raise ValueError(f"Input images and target_labels must be on the same device, "
                        f"but got {x.device} and {target_labels.device}")
     
+    # save original model state and set to eval mode
+    original_model_state = model.training
+    model.eval()
+    
     target_labels = target_labels.detach()
     
     # Ensure inputs are detached clones on the correct device
@@ -86,7 +90,8 @@ def targeted_mifgsm_attack(
         )[0]
         
         # Normalize gradients
-        grad = grad / torch.mean(torch.abs(grad), dim=(1, 2, 3), keepdim=True)
+        norm = grad / torch.mean(torch.abs(grad), dim=(1, 2, 3), keepdim=True)
+        grad = grad / (norm + 1e-12)
         
         # Apply momentum
         grad = grad + momentum * decay
@@ -99,4 +104,7 @@ def targeted_mifgsm_attack(
         delta = torch.clamp(adv_x - x, min=-eps, max=eps)
         adv_x = torch.clamp(x + delta, min=x_min, max=x_max).detach()
     
+    # Restore model state
+    model.train(original_model_state)
+
     return adv_x

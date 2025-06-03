@@ -1,4 +1,3 @@
-[] Visualisierung noch mal anschauen der Adv Examples: da stimmt doch was nicht oder?
 
 [] FDINet Implementierung überprüfen
 
@@ -11,5 +10,3 @@
 
 
 [] Tests
-
-[] Fix Markdown Export

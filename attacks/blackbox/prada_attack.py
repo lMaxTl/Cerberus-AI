@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Type, Tuple
 import logging
 
 from attacks.base_attack import BaseAttack
-from models.interfaces.model_interface import ModelInterface
+from models.base_model import BaseModel
 from core.registry import attack_registry
 from attacks.utils.targeted_mifgsm import targeted_mifgsm_attack
 
@@ -26,8 +26,8 @@ class PradaAttack(BaseAttack):
 
     def __init__(
         self,
-        target_model: ModelInterface,
-        substitute_model_class: Type[ModelInterface],
+        target_model: BaseModel,
+        substitute_model_class: Type[BaseModel],
         substitute_model_args: Dict[str, Any],
         initial_seed_loader: DataLoader, 
         num_duplication_rounds: int = 10,
@@ -205,7 +205,7 @@ class PradaAttack(BaseAttack):
             val_loader = DataLoader(val_subset, batch_size=cv_batch_size, shuffle=False, pin_memory=(self.device.type == 'cuda'))
 
             try:
-                temp_model_cv.train(train_loader, num_epochs=epochs, lr=lr, verbose=0) # verbose=0 for CV
+                temp_model_cv.train(train_loader, num_epochs=epochs, verbose=0) # verbose=0 for CV
                 accuracy = temp_model_cv.evaluate(val_loader)
                 fold_accuracies.append(accuracy)
             except Exception as e:
@@ -260,8 +260,8 @@ class PradaAttack(BaseAttack):
 
         logger.info(f"Generating synthetic samples using T-RND M-I-FGSM (eps={self.epsilon_mifgsm}, iter={self.num_iter_mifgsm}, alpha={self.alpha_mifgsm}, k={self.expansion_factor})")
         
-        substitute_nn_model = self.stolen_model.model.to(self.device)
-        substitute_nn_model.eval()
+        #substitute_nn_model = self.stolen_model.model.to(self.device)
+        #substitute_nn_model.eval()
 
         synthetic_samples_list = []
         current_data_loader = DataLoader(self.labeled_dataset, batch_size=64, shuffle=False)
@@ -288,7 +288,7 @@ class PradaAttack(BaseAttack):
                     
 
                     x_adv_sample = targeted_mifgsm_attack(
-                        model=substitute_nn_model,   
+                        model=self.stolen_model.model,   
                         loss_fn=self.substitute_loss_fn,
                         x=x_orig_sample,      
                         target_labels=target_class_tensor, 
@@ -322,7 +322,7 @@ class PradaAttack(BaseAttack):
             
             synthetic_samples_list.append(torch.stack(batch_synthetic_for_this_input_batch, dim=0))
 
-        substitute_nn_model.train() # Zurück in den Train-Modus
+        #substitute_nn_model.train() # Zurück in den Train-Modus
 
         if not synthetic_samples_list:
             logger.info("No synthetic samples were generated in this round.")
@@ -376,7 +376,6 @@ class PradaAttack(BaseAttack):
             self.stolen_model.train( 
                 initial_train_loader,
                 num_epochs=self.best_hyperparams['epochs'],
-                lr=self.best_hyperparams['lr'],
                 verbose=1 
             )
             logger.info("Initial training of substitute model complete.")
