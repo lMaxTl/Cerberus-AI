@@ -266,6 +266,9 @@ class PradaAttack(BaseAttack):
         synthetic_samples_list = []
         current_data_loader = DataLoader(self.labeled_dataset, batch_size=64, shuffle=False)
 
+        adv_example_count = 0
+        successful_adv_attacks = 0
+
         for inputs_cpu, labels_cpu in current_data_loader:
             inputs_device = inputs_cpu.to(self.device) 
             # labels_device = labels_cpu.to(self.device) 
@@ -305,6 +308,10 @@ class PradaAttack(BaseAttack):
                         adv_pred, _ = self.stolen_model.predict(x_adv_sample)
                         adv_pred_scalar = adv_pred[0].item()
 
+                        adv_example_count += 1
+                        if adv_pred_scalar == y_target_scalar:
+                            successful_adv_attacks += 1
+
                     # Store information about the adversarial example
                     self.store_adversarial_example(
                         original_image=x_orig_sample.squeeze(0),
@@ -323,7 +330,10 @@ class PradaAttack(BaseAttack):
             synthetic_samples_list.append(torch.stack(batch_synthetic_for_this_input_batch, dim=0))
 
         #substitute_nn_model.train() # Zurück in den Train-Modus
-
+        logger.info(f"Generated {len(synthetic_samples_list)} batches of synthetic samples.")
+        logger.info(f"Total adversarial examples created: {adv_example_count}, "
+                    f"successful attacks: {successful_adv_attacks} ({successful_adv_attacks / adv_example_count * 100:.2f}%)")
+        
         if not synthetic_samples_list:
             logger.info("No synthetic samples were generated in this round.")
             return None
