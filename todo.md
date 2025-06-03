@@ -1,6 +1,10 @@
 
 [] FDINet Implementierung überprüfen
 
+[] Data-free attacks implementieren
+
+[] Synthese für tabular data implementieren
+
 [] Visualisierungen:
     * Representation Similarity (BEYOND)
     * Delta Similarity Distribution (Mind the Gap)
