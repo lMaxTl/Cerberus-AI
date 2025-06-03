@@ -39,18 +39,19 @@ attack_params:
       num_classes: 10
 
   args: # Spezifische Argumente für den PradaAttack Konstruktor
-    num_duplication_rounds: 3      # rho, Ihre Testeinstellung
-    expansion_factor: 4            # k, Ihre Testeinstellung
-    epsilon_fgsm: 0.03137254901     # 8/255
-    num_iter_fgsm: 10              # Anzahl Iterationen für M-I-FGSM
-    alpha_fgsm: 0.00784313725      # 2/255, Schrittweite für M-I-FGSM
-    mifgsm_decay: 1.0              # Decay-Faktor für M-I-FGSM (Standardwert)
+    num_duplication_rounds: 10
+    expansion_factor: 4            # k=4 für targeted variants
+    epsilon_mifgsm: 0.25098            # λ = 25.5/255, wie für I-FGSM in III-D erwähnt, guter Start
+                                   # oder 64/255 (0.25098) wenn man den Evasion-Epsilon nimmt
+    num_iter_mifgsm: 40            # Iterationen für M-I-FGSM (basierend auf Tab. II)
+    alpha_mifgsm: 0.02             # Schrittweite, passend zu epsilon=0.1 & num_iter=10/11
+    mifgsm_decay: 1.0          
     hyperparam_search_budget: 20   # Reduziert für schnellere Tests; Paper: 30
     cv_folds: 2                    # Reduziert für schnellere Tests; Paper: 5
-    data_range: [-1.0, 1.0]        # Wichtig, wenn Daten normalisiert sind
-    query_budget: 60000            # Ihr Testbudget
-    store_query_history: true      # Für Visualisierungen
-    # max_query_history: 10000     # Optional
+    data_range: [-1.0, 1.0]      
+    query_budget: 60000            
+    store_query_history: true 
+    # max_query_history: 10000   
 
   distributed_attack_manager:
     num_clients: 1 

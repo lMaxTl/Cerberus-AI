@@ -74,7 +74,12 @@ class BaseModel(ModelInterface):
             else:
                 # Binary classification or regression
                 probabilities = torch.sigmoid(outputs) if self.is_classifier() else outputs
-                predictions = (probabilities > 0.5).long() if self.is_classifier() else outputs
+                if self.is_classifier():
+                    # Ensure the comparison result is a tensor before calling .long()
+                    comparison_result = probabilities > 0.5
+                    predictions = torch.as_tensor(comparison_result, device=self.device).long()
+                else:
+                    predictions = outputs
         
         return predictions, probabilities
     
@@ -122,7 +127,12 @@ class BaseModel(ModelInterface):
                 running_loss += loss.item()
                 _, predicted = torch.max(outputs.data, 1)
                 total += targets.size(0)
-                correct += (predicted == targets).sum().item()
+
+                comparison_result = (predicted == targets)
+                if isinstance(comparison_result, torch.Tensor):
+                    correct += comparison_result.sum().item()
+                else:
+                    correct += int(comparison_result)
                 
                 if verbose >= 2 and (i+1) % 100 == 0:
                     logger.info(f'Epoch [{epoch+1}/{num_epochs}], Step [{i+1}/{len(train_loader)}], Loss: {loss.item():.4f}')
@@ -179,7 +189,12 @@ class BaseModel(ModelInterface):
                 running_loss += loss.item()
                 _, predicted = torch.max(outputs.data, 1)
                 total += targets.size(0)
-                correct += (predicted == targets).sum().item()
+
+                comparison_result = (predicted == targets)
+                if isinstance(comparison_result, torch.Tensor):
+                    correct += comparison_result.sum().item()
+                else:
+                    correct += int(comparison_result)
         
         return running_loss / len(data_loader), 100.0 * correct / total
     
