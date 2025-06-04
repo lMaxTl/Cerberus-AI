@@ -150,91 +150,91 @@ class PradaClientDefense(BaseDefense):
         client['Tc'][c] = max(0.0, client['Tc'][c])                      # Ensure Tc >= 0
 
 
-def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> float:
-    if not self.current_client_id:
-        logger.warning("No current client set. Using 'default_prada_client'.")
-        self.set_current_client('default_prada_client')
+    def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> float:
+        if not self.current_client_id:
+            logger.warning("No current client set. Using 'default_prada_client'.")
+            self.set_current_client('default_prada_client')
 
-    client_id = self.current_client_id
-    client = self.client_data[client_id]
-    c = predicted_class
-    x_query_flat_cpu = input_data.detach().cpu().numpy().flatten()
+        client_id = self.current_client_id
+        client = self.client_data[client_id]
+        c = predicted_class
+        x_query_flat_cpu = input_data.detach().cpu().numpy().flatten()
 
-    client['total_queries'] += 1
+        client['total_queries'] += 1
 
-    if not client['Gc'][c]:
-        client['Gc'][c].append(x_query_flat_cpu)
-        client['samples_in_Gc'][c] = 1
-        client['DGc'][c].append(0.0)
-        client['Tc'][c] = 0.0
-    else:
-        dmin_val = self._calculate_dmin(x_query_flat_cpu, c, client_id)
-
-        if dmin_val is not None:
-            if dmin_val > 1e-9:
-                client['D'].append(dmin_val)
-
-            if dmin_val > client['Tc'][c]:
-                if self.max_samples_per_class_Gc is not None and \
-                   client['samples_in_Gc'][c] >= self.max_samples_per_class_Gc:
-                    client['Gc'][c].pop(0)
-                    client['DGc'][c].pop(0)
-                else:
-                    client['samples_in_Gc'][c] += 1
-
-                client['Gc'][c].append(x_query_flat_cpu)
-                client['DGc'][c].append(dmin_val)
-
-                self._update_Tc(client_id, c)
-
-    client['last_shapiro_w'] = None
-
-    if len(client['D']) >= self.min_set_size_for_d_prime:
-        D_array_np = np.array(list(client['D']))
-        mean_D = np.mean(D_array_np)
-        std_D = np.std(D_array_np)
-        lower_bound = max(0.0, mean_D - self.outlier_std_factor_D * std_D)
-        upper_bound = mean_D + self.outlier_std_factor_D * std_D
-        D_prime_np = D_array_np[(D_array_np >= lower_bound) & (D_array_np <= upper_bound)]
-
-        if len(D_prime_np) >= self.min_set_size_for_d_prime:
-            try:
-                shapiro_result = shapiro(D_prime_np)
-                W_statistic = shapiro_result.statistic
-                client['last_shapiro_w'] = W_statistic
-
-                if W_statistic < self.detection_threshold_delta:
-                    if not client['detection_state']:
-                        logger.warning(f"*** {self.defense_name} Attack DETECTED for client {client_id}! "
-                                       f"Shapiro-Wilk W={W_statistic:.4f} < δ={self.detection_threshold_delta} "
-                                       f"(based on {len(D_prime_np)} D' samples from {len(client['D'])} D samples) ***")
-                    client['detection_state'] = True
-                    self.detected_clients.add(client_id)
-                else:
-                    if client['detection_state']:
-                        logger.info(f"*** {self.defense_name} Client {client_id} NO LONGER considered under attack. "
-                                    f"Shapiro-Wilk W={W_statistic:.4f} >= δ={self.detection_threshold_delta} "
-                                    f"(based on {len(D_prime_np)} D' samples) ***")
-                    client['detection_state'] = False
-                    self.detected_clients.discard(client_id)
-
-            except ValueError as ve_shapiro:
-                logger.warning(f"Shapiro-Wilk test failed for client {client_id} (D' size: {len(D_prime_np)}): {ve_shapiro}. "
-                             f"First few D' values: {D_prime_np[:5]}. Client detection state remains {client['detection_state']}.")
-            except Exception as e_shapiro:
-                logger.error(f"Error during Shapiro-Wilk test for client {client_id}: {e_shapiro}. Client detection state remains {client['detection_state']}.", exc_info=True)
+        if not client['Gc'][c]:
+            client['Gc'][c].append(x_query_flat_cpu)
+            client['samples_in_Gc'][c] = 1
+            client['DGc'][c].append(0.0)
+            client['Tc'][c] = 0.0
         else:
-            logger.debug(f"Skipping Shapiro-Wilk test for client {client_id}: Only {len(D_prime_np)} samples in D' "
-                         f"after filtering (need >={self.min_set_size_for_d_prime}). Total D samples: {len(client['D'])}. "
-                         f"Client detection state remains {client['detection_state']}.")
-    else:
-        logger.debug(f"Skipping Shapiro-Wilk test for client {client_id}: Not enough samples in D (need >={self.min_set_size_for_d_prime}). Total D samples: {len(client['D'])}. "
-                     f"Client detection state remains {client['detection_state']}.")
+            dmin_val = self._calculate_dmin(x_query_flat_cpu, c, client_id)
 
-    if client['detection_state']:
-        client['detected_queries'] += 1
+            if dmin_val is not None:
+                if dmin_val > 1e-9:
+                    client['D'].append(dmin_val)
 
-    return float(client['detection_state'])
+                if dmin_val > client['Tc'][c]:
+                    if self.max_samples_per_class_Gc is not None and \
+                    client['samples_in_Gc'][c] >= self.max_samples_per_class_Gc:
+                        client['Gc'][c].pop(0)
+                        client['DGc'][c].pop(0)
+                    else:
+                        client['samples_in_Gc'][c] += 1
+
+                    client['Gc'][c].append(x_query_flat_cpu)
+                    client['DGc'][c].append(dmin_val)
+
+                    self._update_Tc(client_id, c)
+
+        client['last_shapiro_w'] = None
+
+        if len(client['D']) >= self.min_set_size_for_d_prime:
+            D_array_np = np.array(list(client['D']))
+            mean_D = np.mean(D_array_np)
+            std_D = np.std(D_array_np)
+            lower_bound = max(0.0, mean_D - self.outlier_std_factor_D * std_D)
+            upper_bound = mean_D + self.outlier_std_factor_D * std_D
+            D_prime_np = D_array_np[(D_array_np >= lower_bound) & (D_array_np <= upper_bound)]
+
+            if len(D_prime_np) >= self.min_set_size_for_d_prime:
+                try:
+                    shapiro_result = shapiro(D_prime_np)
+                    W_statistic = shapiro_result.statistic
+                    client['last_shapiro_w'] = W_statistic
+
+                    if W_statistic < self.detection_threshold_delta:
+                        if not client['detection_state']:
+                            logger.warning(f"*** {self.defense_name} Attack DETECTED for client {client_id}! "
+                                        f"Shapiro-Wilk W={W_statistic:.4f} < δ={self.detection_threshold_delta} "
+                                        f"(based on {len(D_prime_np)} D' samples from {len(client['D'])} D samples) ***")
+                        client['detection_state'] = True
+                        self.detected_clients.add(client_id)
+                    else:
+                        if client['detection_state']:
+                            logger.info(f"*** {self.defense_name} Client {client_id} NO LONGER considered under attack. "
+                                        f"Shapiro-Wilk W={W_statistic:.4f} >= δ={self.detection_threshold_delta} "
+                                        f"(based on {len(D_prime_np)} D' samples) ***")
+                        client['detection_state'] = False
+                        self.detected_clients.discard(client_id)
+
+                except ValueError as ve_shapiro:
+                    logger.warning(f"Shapiro-Wilk test failed for client {client_id} (D' size: {len(D_prime_np)}): {ve_shapiro}. "
+                                f"First few D' values: {D_prime_np[:5]}. Client detection state remains {client['detection_state']}.")
+                except Exception as e_shapiro:
+                    logger.error(f"Error during Shapiro-Wilk test for client {client_id}: {e_shapiro}. Client detection state remains {client['detection_state']}.", exc_info=True)
+            else:
+                logger.debug(f"Skipping Shapiro-Wilk test for client {client_id}: Only {len(D_prime_np)} samples in D' "
+                            f"after filtering (need >={self.min_set_size_for_d_prime}). Total D samples: {len(client['D'])}. "
+                            f"Client detection state remains {client['detection_state']}.")
+        else:
+            logger.debug(f"Skipping Shapiro-Wilk test for client {client_id}: Not enough samples in D (need >={self.min_set_size_for_d_prime}). Total D samples: {len(client['D'])}. "
+                        f"Client detection state remains {client['detection_state']}.")
+
+        if client['detection_state']:
+            client['detected_queries'] += 1
+
+        return float(client['detection_state'])
 
     def get_detection_state(self) -> bool:
         return len(self.detected_clients) > 0
