@@ -317,7 +317,6 @@ class ExperimentRunner:
         self.results_dir = os.path.join(self.experiment_dir, 'results')
         self.models_dir = os.path.join(self.experiment_dir, 'models')
         self.viz_dir = os.path.join(self.experiment_dir, 'visualizations')
-    
     def _save_config(self) -> None:
         """
         Saves the experiment configuration.
@@ -636,8 +635,6 @@ class ExperimentRunner:
                     max_plot_benign_queries=attack_viz_config.get('args', {}).get('max_plot_benign_queries_gif', 10000)
                 )
 
-                
-
             # Defense visualizations
             if self.active_defense:
                 detection_viz_config = viz_config.get('defense_visualizer', {})
@@ -654,7 +651,124 @@ class ExperimentRunner:
                         attack_instance=self.attack_instance,
                         defense_instance=self.active_defense
                     )
-                        
+
+                detection_viz : DetectionVisualizer = VisualizerFactory.create_visualizer(
+                    visualizer_type=detection_viz_config.get('type', 'detection_visualizer'),
+                    config=detection_viz_args
+                )
+
+                 # Get all stats, including the new arrays for curves and features
+                defense_stats = self.active_defense.get_stats()
+                defense_name_str = defense_stats.get('defense_name', 'unknown_defense')
+                plot_filename_base = f"{self.experiment_id}_{defense_name_str}"
+
+                # ROC Curve
+                roc_fpr = defense_stats.get('roc_fpr')
+                roc_tpr = defense_stats.get('roc_tpr')
+                if roc_fpr is not None and roc_tpr is not None:
+                    logger.info(f"Generating ROC Curve for {defense_name_str}")
+                    try:
+                        detection_viz.plot_detection_roc(
+                            fpr=roc_fpr,
+                            tpr=roc_tpr,
+                            detection_name=defense_name_str,
+                            filename=f"{plot_filename_base}_roc.png"
+                        )
+                    except Exception as e:
+                        logger.error(f"Error plotting ROC curve for {defense_name_str}: {e}", exc_info=True)
+                else:
+                    logger.warning(f"Skipping ROC curve for {defense_name_str} due to missing fpr/tpr data.")
+
+                # Precision-Recall Curve
+                pr_precision = defense_stats.get('pr_precision')
+                pr_recall = defense_stats.get('pr_recall')
+                if pr_precision is not None and pr_recall is not None:
+                    logger.info(f"Generating Precision-Recall Curve for {defense_name_str}")
+                    try:
+                        detection_viz.plot_precision_recall(
+                            precision=pr_precision, 
+                            recall=pr_recall,
+                            detection_name=defense_name_str,
+                            filename=f"{plot_filename_base}_pr_curve.png"
+                        )
+                    except Exception as e:
+                        logger.error(f"Error plotting Precision-Recall curve for {defense_name_str}: {e}", exc_info=True)
+                else:
+                    logger.warning(f"Skipping Precision-Recall curve for {defense_name_str} due to missing precision/recall data.")
+                
+                # Threshold Analysis
+                roc_thresholds = defense_stats.get('roc_thresholds')
+                if roc_fpr is not None and roc_tpr is not None and roc_thresholds is not None:
+                    logger.info(f"Generating Threshold Analysis for {defense_name_str}")
+                    try:
+                        detection_viz.plot_detection_threshold_analysis(
+                            fpr_values=roc_fpr, # Renamed from fpr to fpr_values for clarity
+                            tpr_values=roc_tpr, # Renamed from tpr to tpr_values for clarity
+                            thresholds=roc_thresholds,
+                            detection_name=defense_name_str,
+                            filename=f"{plot_filename_base}_threshold_analysis.png"
+                        )
+                    except Exception as e:
+                        logger.error(f"Error plotting Threshold Analysis for {defense_name_str}: {e}", exc_info=True)
+                else:
+                    logger.warning(f"Skipping Threshold Analysis for {defense_name_str} due to missing data.")
+
+                # Query Patterns t-SNE
+                normal_query_features = defense_stats.get('normal_query_features')
+                attack_query_features = defense_stats.get('attack_query_features')
+
+                if normal_query_features is not None and attack_query_features is not None: # Can be empty lists
+                    logger.info(f"Generating Query Patterns t-SNE Plot for {defense_name_str}")
+                    try:
+                        detection_viz.plot_query_patterns(
+                            normal_query_features=normal_query_features, 
+                            attack_query_features=attack_query_features, 
+                            detection_name=defense_name_str,
+                            filename=f"{plot_filename_base}_query_patterns.png"
+                        )
+                    except Exception as e:
+                        logger.error(f"Error plotting Query Patterns for {defense_name_str}: {e}", exc_info=True)
+                else:
+                    logger.warning(f"Skipping Query Patterns plot for {defense_name_str} due to missing normal or attack query feature data.")
+
+                # Detection Over Time
+                cumulative_detections_ts = defense_stats.get('cumulative_detections_ts')
+                actual_attack_indices_ts = defense_stats.get('actual_attack_indices_ts')
+                total_hist_queries = len(self.active_defense.query_history) if self.active_defense.store_history else 0
+
+
+                if cumulative_detections_ts is not None and actual_attack_indices_ts is not None:
+                    logger.info(f"Generating Detection Over Time Plot for {defense_name_str}")
+                    try:
+                        detection_viz.plot_detection_over_time(
+                            cumulative_detection_counts=cumulative_detections_ts, 
+                            actual_attack_timesteps=actual_attack_indices_ts, 
+                            detection_name=defense_name_str,
+                            total_queries_in_history=total_hist_queries, # Pass the actual length
+                            filename=f"{plot_filename_base}_detection_over_time.png"
+                        )
+                    except Exception as e:
+                        logger.error(f"Error plotting Detection Over Time for {defense_name_str}: {e}", exc_info=True)
+                else:
+                    logger.warning(f"Skipping Detection Over Time plot for {defense_name_str} due to missing time-series data.")
+
+                # L2 Distance Distributions
+                # normal_query_features and attack_query_features already fetched
+                if normal_query_features is not None and attack_query_features is not None:
+                    logger.info(f"Generating L2 Distance Distributions for {defense_name_str}")
+                    try:
+                        detection_viz.plot_l2_distance_distributions(
+                            normal_query_features=normal_query_features,
+                            attack_query_features=attack_query_features,
+                            plot_title=f"L2 Distance Distributions for {defense_name_str}",
+                            filename=f"{plot_filename_base}_l2_distances.png"
+                        )
+                    except Exception as e:
+                        logger.error(f"Error plotting L2 Distance Distributions for {defense_name_str}: {e}", exc_info=True)
+                else:
+                    logger.warning(f"Skipping L2 Distance Distributions plot for {defense_name_str} due to missing query feature data.")
+
+  
             # Model comparison visualizations
             stolen_model_instance = self._get_stolen_model_instance()
             if self.target_model and stolen_model_instance:    

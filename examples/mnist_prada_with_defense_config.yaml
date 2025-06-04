@@ -47,7 +47,7 @@ attack_params:
     mifgsm_decay: 1.0
     hyperparam_search_budget: 15   # Reduziert für Tests
     cv_folds: 2                    # Reduziert für Tests
-    data_range: [-1.0, 1.0] 
+    data_range: [-0.424, 2.8215]  
     query_budget: 10000            # Budget für den Angriff
     store_query_history: true      # Wichtig für AttackVisualizer
     # max_query_history: 5000

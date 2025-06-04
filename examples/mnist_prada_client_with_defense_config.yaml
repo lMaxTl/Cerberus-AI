@@ -39,16 +39,16 @@ attack_params:
       num_classes: 10
 
   args:
-    num_duplication_rounds: 3
+    num_duplication_rounds: 2
     expansion_factor: 4
-    epsilon_fgsm: 0.03137254901 
-    num_iter_fgsm: 10
-    alpha_fgsm: 0.00784313725
+    epsilon_fgsm: 0.3
+    num_iter_fgsm: 60
+    alpha_fgsm: 0.0125
     mifgsm_decay: 1.0
-    hyperparam_search_budget: 15
+    hyperparam_search_budget: 20
     cv_folds: 2                  
-    data_range: [-1.0, 1.0] 
-    query_budget: 10000           
+    data_range: [-0.424, 2.8215]   
+    query_budget: 2500           
     store_query_history: true      
     # max_query_history: 5000
 
@@ -66,7 +66,7 @@ defense_params:
     max_samples_per_class_Gc: 500   # Limit für Gc (Paper: 1000)
     distance_metric: 'euclidean'
     outlier_std_factor_D: 3.0
-    history_D_size: 2000            # Max Größe der globalen D-Liste (Paper: 5000)
+    history_D_size: 200            # Max Größe der globalen D-Liste (Paper: 5000)
     store_history: true             # Für BaseDefense, um Query-Details für ggf. spätere Analyse zu speichern
     # max_history_size: 10000       # Für BaseDefense
 

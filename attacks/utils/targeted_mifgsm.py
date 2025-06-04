@@ -7,7 +7,9 @@ This module provides utility functions for targeted MIFGSM attacks.
 import torch
 import torch.nn as nn
 from typing import Optional, Tuple
+import logging
 
+logger = logging.getLogger(__name__)
 def targeted_mifgsm_attack(
     model: nn.Module,
     loss_fn: nn.Module,
@@ -75,34 +77,71 @@ def targeted_mifgsm_attack(
     x_min, x_max = data_range
     
     # Perform iterative attack
+    log_this_batch_sample_details = True
     for _ in range(steps):
+        if _ == 0 and log_this_batch_sample_details and x.size(0) > 0:
+            # We'll log details for the first sample in the batch (index 0)
+            # This entire 'if' block is new for logging
+            do_detailed_logging_this_iteration = True
+        else:
+            do_detailed_logging_this_iteration = False
+    
         adv_x.requires_grad = True
         
         # Forward pass
         outputs = model(adv_x)
         
         # Calculate loss (negative for targeted attack to minimize loss for target)
-        cost = -loss_fn(outputs, target_labels)
+        cost = loss_fn(outputs, target_labels)
         
         # Compute gradients
         grad = torch.autograd.grad(
             cost, adv_x, retain_graph=False, create_graph=False
         )[0]
         
+        if do_detailed_logging_this_iteration:
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, sum): {torch.sum(grad[0])}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, abs_mean): {torch.mean(torch.abs(grad[0]))}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, first 3 flat): {grad[0].flatten()[:3]}")
+
+
         # Normalize gradients
-        norm = grad / torch.mean(torch.abs(grad), dim=(1, 2, 3), keepdim=True)
-        grad = grad / (norm + 1e-12)
+        grad_norm_factor = torch.mean(torch.abs(grad), dim=(1, 2, 3), keepdim=True) + 1e-12
+        if do_detailed_logging_this_iteration:
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): grad_norm_factor (sample 0): {grad_norm_factor[0].item()}")
+        normalized_current_grad = grad / grad_norm_factor
+        if do_detailed_logging_this_iteration:
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): normalized_current_grad (sample 0, sum): {torch.sum(normalized_current_grad[0])}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): normalized_current_grad (sample 0, first 3 flat): {normalized_current_grad[0].flatten()[:3]}")
+            
         
         # Apply momentum
-        grad = grad + momentum * decay
-        momentum = grad
+        momentum = momentum * decay + normalized_current_grad
+        if do_detailed_logging_this_iteration:
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum (sample 0, sum): {torch.sum(momentum[0])}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum (sample 0, first 3 flat): {momentum[0].flatten()[:3]}")
+        
         
         # Update adversarial example
-        adv_x = adv_x.detach() + alpha * momentum.sign()
+        if do_detailed_logging_this_iteration:
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): alpha: {alpha}")
+            signed_momentum_sample_flat = momentum.sign()[0].flatten()
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum.sign() (sample 0, sum of signs): {torch.sum(signed_momentum_sample_flat)}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum.sign() (sample 0, first 3 flat): {signed_momentum_sample_flat[:3]}")
+            delta_x_sample = -alpha * momentum.sign()[0]
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): delta_x step (sample 0, sum): {torch.sum(delta_x_sample)}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): delta_x step (sample 0, first 3 flat): {delta_x_sample.flatten()[:3]}")
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): adv_x before update (sample 0, first 3 flat): {adv_x.detach()[0].flatten()[:3]}")
+        adv_x = adv_x.detach() - alpha * momentum.sign()
         
         # Project back to epsilon ball and valid data range
         delta = torch.clamp(adv_x - x, min=-eps, max=eps)
         adv_x = torch.clamp(x + delta, min=x_min, max=x_max).detach()
+
+        if do_detailed_logging_this_iteration:
+            logger.debug(f"MIFGSM_DETAIL (iter {_}): adv_x after update & clamp (sample 0, first 3 flat): {adv_x[0].flatten()[:3]}")
+            # Once details for this batch sample are logged for the first iteration, don't log again for this call to targeted_mifgsm_attack
+            log_this_batch_sample_details = False
     
     # Restore model state
     model.train(original_model_state)

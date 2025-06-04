@@ -9,6 +9,7 @@ import logging
 from typing import Optional, Dict, Any, List
 import torch
 import numpy as np
+from sklearn.metrics import roc_curve, precision_recall_curve
 
 from defenses.interfaces.defense_interface import DefenseInterface
 from core.resource_manager import ResourceManager
@@ -50,7 +51,7 @@ class BaseDefense(DefenseInterface):
         # Query history for analysis
         self.query_history: List[Dict[str, Any]] = []
         self.store_history = kwargs.get('store_history', False)
-        self.max_history_size = kwargs.get('max_history_size', 1000)
+        self.max_history_size = kwargs.get('max_history_size', 10000000)
         
         logger.info(f"Initialized {self.defense_name} defense on {self.device}")
     
@@ -74,9 +75,11 @@ class BaseDefense(DefenseInterface):
         
         # Extract features for the query
         features = self.get_query_features(input_data, predicted_class)
+        feature_vector = self.get_query_feature_vector(input_data, predicted_class)
         
         # Perform detection (to be implemented by subclasses)
-        is_detected = self._detect_attack(input_data, predicted_class, features)
+        detection_score = self._detect_attack(input_data, predicted_class, features)
+        is_detected = detection_score >= self.detection_threshold
         
         # Update detection statistics
         if is_detected:
@@ -94,11 +97,14 @@ class BaseDefense(DefenseInterface):
         # Store query in history if enabled
         if self.store_history:
             query_info = {
+                'timestamp': np.datetime64('now'),
                 'input_hash': hash(input_data.cpu().numpy().tobytes()),
                 'predicted_class': predicted_class,
                 'is_attacker_query': is_attacker_query,
                 'is_detected': is_detected,
-                'features': features
+                'detection_score': detection_score,
+                'features': features,
+                'feature_vector': feature_vector
             }
             
             self.query_history.append(query_info)
@@ -109,7 +115,7 @@ class BaseDefense(DefenseInterface):
         
         return is_detected
     
-    def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> bool:
+    def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> float:
         """
         Detects if a query is part of an attack based on its features.
         
@@ -119,12 +125,12 @@ class BaseDefense(DefenseInterface):
             input_data: The input tensor for the query
             predicted_class: The integer class label predicted by the target model
             features: Features extracted for the query
-            
+
         Returns:
-            True if the query is classified as part of an attack, False otherwise
+            A detection score (float) indicating the likelihood of an attack
         """
         raise NotImplementedError("Subclasses must implement _detect_attack()")
-    
+
     def get_detection_state(self) -> bool:
         """
         Returns the current overall detection state.
@@ -158,32 +164,115 @@ class BaseDefense(DefenseInterface):
             'predicted_class': predicted_class
         }
     
+    def get_query_feature_vector(self, input_data: torch.Tensor, predicted_class: int) -> Optional[np.ndarray]:
+        """
+        Extracts features as a numerical NumPy array for ML tasks.
+        This method should be overridden by subclasses for more meaningful features.
+        """
+        # Default implementation: [input_norm, predicted_class]
+        # Ensure predicted_class is float for the array.
+        return np.array([
+            torch.norm(input_data).item(),
+            float(predicted_class)
+        ])
+    
     def get_stats(self) -> Dict[str, Any]:
-        """
-        Returns internal statistics of the defense mechanism for analysis.
-        
-        Returns:
-            Dictionary containing internal statistics
-        """
         stats = {
+            'defense_name': self.defense_name,
             'total_queries': self.total_queries,
             'detected_queries': self.detected_queries,
-            'detection_rate': self.detected_queries / self.total_queries if self.total_queries > 0 else 0,
-            'detection_summary': self.get_detection_summary()
+            'detection_rate': self.detected_queries / self.total_queries if self.total_queries > 0 else 0.0,
+            'detection_summary': self.get_detection_summary(),
+            'detection_threshold_used': self.detection_threshold
         }
-        
-        # Add precision, recall, F1 score if possible
-        if self.true_positives + self.false_positives > 0:
-            precision = self.true_positives / (self.true_positives + self.false_positives)
-            stats['precision'] = precision
-        
-        if self.true_positives + self.false_negatives > 0:
-            recall = self.true_positives / (self.true_positives + self.false_negatives)
-            stats['recall'] = recall
+
+        if self.store_history and self.query_history:
+            # Ensure all items have the required keys before processing
+            valid_history = [q for q in self.query_history if 
+                             'timestamp' in q and 
+                             'is_attacker_query' in q and 
+                             'is_detected' in q and
+                             'detection_score' in q and
+                             'feature_vector' in q]
             
-        if 'precision' in stats and 'recall' in stats and stats['precision'] + stats['recall'] > 0:
-            f1 = 2 * (stats['precision'] * stats['recall']) / (stats['precision'] + stats['recall'])
-            stats['f1_score'] = f1
+            if len(valid_history) < len(self.query_history):
+                logger.warning(f"Some query history items were incomplete and excluded from full stats generation. Found {len(valid_history)} valid items out of {len(self.query_history)}.")
+
+            if not valid_history:
+                logger.warning("No valid query history items to generate detailed stats.")
+                return stats # Return basic stats if no valid history
+
+            # Data for t-SNE and L2 norm plots
+            stats['normal_query_features'] = [
+                q['feature_vector'] for q in valid_history if not q['is_attacker_query'] and q['feature_vector'] is not None
+            ]
+            stats['attack_query_features'] = [
+                q['feature_vector'] for q in valid_history if q['is_attacker_query'] and q['feature_vector'] is not None
+            ]
+
+            # Data for time-series plot
+            query_history_sorted = sorted(valid_history, key=lambda x: x['timestamp'])
+            
+            cumulative_detections_ts = []
+            actual_attack_indices_ts = []
+            cumulative_detected_count = 0
+            for i, query in enumerate(query_history_sorted):
+                if query['is_detected']:
+                    cumulative_detected_count += 1
+                cumulative_detections_ts.append(cumulative_detected_count)
+                if query['is_attacker_query']:
+                    actual_attack_indices_ts.append(i) # Store index in sorted list
+
+            stats['cumulative_detections_ts'] = np.array(cumulative_detections_ts)
+            stats['actual_attack_indices_ts'] = actual_attack_indices_ts
+
+            # Data for ROC and Precision-Recall curves
+            y_true = np.array([q['is_attacker_query'] for q in query_history_sorted], dtype=int)
+            y_scores = np.array([q['detection_score'] for q in query_history_sorted], dtype=float)
+
+            if len(np.unique(y_true)) > 1 and len(y_scores) > 1 : # Need at least two classes for roc_curve
+                fpr, tpr, roc_thresholds = roc_curve(y_true, y_scores)
+                precision, recall, pr_thresholds = precision_recall_curve(y_true, y_scores)
+                
+                stats['roc_fpr'] = fpr
+                stats['roc_tpr'] = tpr
+                stats['roc_thresholds'] = roc_thresholds
+                stats['pr_precision'] = precision
+                stats['pr_recall'] = recall
+                # pr_thresholds are for precision/recall, often one less element than p/r.
+                # Store them if needed, or derive points based on p/r.
+            else:
+                logger.warning(f"Not enough data diversity to compute ROC/PR curves for {self.defense_name}. "
+                               f"Need at least one positive and one negative sample. y_true unique: {np.unique(y_true)}")
+                stats['roc_fpr'] = np.array([0, 1]) # Default non-informative
+                stats['roc_tpr'] = np.array([0, 1]) # Default non-informative
+                stats['pr_precision'] = np.array([0,1])
+                stats['pr_recall'] = np.array([1,0])
+
+
+        # Add overall precision, recall, F1 score (based on the fixed self.detection_threshold)
+        tp = self.true_positives
+        fp = self.false_positives
+        tn = self.true_negatives
+        fn = self.false_negatives
+
+        if tp + fp > 0:
+            stats['overall_precision'] = tp / (tp + fp)
+        else:
+            stats['overall_precision'] = 0.0
+        
+        if tp + fn > 0:
+            stats['overall_recall'] = tp / (tp + fn)
+        else:
+            stats['overall_recall'] = 0.0
+            
+        if 'overall_precision' in stats and 'overall_recall' in stats and \
+           stats['overall_precision'] + stats['overall_recall'] > 0:
+            p = stats['overall_precision']
+            r = stats['overall_recall']
+            stats['overall_f1_score'] = 2 * (p * r) / (p + r) if (p + r) > 0 else 0.0
+        else:
+            stats['overall_f1_score'] = 0.0
         
         return stats
     
