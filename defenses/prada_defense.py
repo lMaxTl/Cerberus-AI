@@ -198,10 +198,10 @@ class PradaDefense(BaseDefense):
                                        f"Shapiro-Wilk W={W_statistic:.4f} < δ={self.detection_threshold_delta} "
                                        f"(based on {len(D_prime_np)} D' samples from {len(self.global_D)} D samples) ***")
                         self._current_attack_detection_state = True
-                    # else: # If W >= delta, it is (still) not an attack according to PRADA
-                        # self._current_attack_detection_state = False 
-                        # logger.debug(f"PRADA: Shapiro-Wilk W={W_statistic:.4f} >= δ={self.detection_threshold_delta}. No attack detected yet.")
-                        pass
+                    else: # If W >= delta, it is (still) not an attack according to PRADA
+                        self._current_attack_detection_state = False 
+                        logger.debug(f"PRADA: Shapiro-Wilk W={W_statistic:.4f} >= δ={self.detection_threshold_delta}. No attack detected yet.")
+                        #pass
 
                 except Exception as e_shapiro:
                     logger.error(f"Error during Shapiro-Wilk test: {e_shapiro}", exc_info=True)
@@ -210,7 +210,7 @@ class PradaDefense(BaseDefense):
                 logger.debug(f"Skipping Shapiro-Wilk test: Only {len(D_prime_np)} samples in D' after filtering (need >=3). Total D samples: {len(self.global_D)}.")
                 self.last_shapiro_w = None
         
-        return self._current_attack_detection_state
+        return float(self._current_attack_detection_state)
 
 
     def get_detection_state(self) -> bool:

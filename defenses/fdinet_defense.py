@@ -244,7 +244,7 @@ class FDINetDefense(BaseDefense):
         
         return score
     
-    def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> bool:
+    def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> float:
         """
         Detects if a query is part of an attack based on its FDI.
         
@@ -276,9 +276,9 @@ class FDINetDefense(BaseDefense):
         score = self.predict_with_classifier(fdi_vector)
         
         # Detect attack if score exceeds threshold
-        is_attack = score >= self.detection_threshold
+        #is_attack = score >= self.detection_threshold
         
-        return is_attack
+        return score
     
     def get_query_features(self, input_data: torch.Tensor, predicted_class: int) -> Optional[Dict[str, Any]]:
         """
