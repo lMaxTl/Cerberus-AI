@@ -104,6 +104,10 @@ class DistributedAttackManager:
         # Get the next client ID
         client_id = self.coordinator.get_next_client_id()
         
+        # Set client context if the target model requires it
+        if hasattr(target_model, 'set_current_client'):
+            target_model.set_current_client(str(client_id))
+
         # Perform the query
         start_time = time.time()
         predictions = target_model.predict(inputs, is_attacker_query=True)
