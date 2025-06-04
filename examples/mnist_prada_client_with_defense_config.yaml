@@ -53,7 +53,7 @@ attack_params:
     # max_query_history: 5000
 
   distributed_attack_manager:
-    num_clients: 1 
+    num_clients: 40
     # coordination_strategy: "round_robin"
 
 # ------------------- Defense Parameters -------------------
@@ -76,7 +76,7 @@ phases:
     type: "benign_simulation"
     enabled: true
     name: "InitialBenignTraffic" 
-    num_clients: 1
+    num_clients: 3
     num_fixed_queries: 500 
     coordination_strategy: "round_robin"
 
@@ -89,7 +89,7 @@ phases:
     type: "benign_simulation"
     enabled: true
     name: "PostAttackBenignTraffic" 
-    num_clients: 1
+    num_clients: 4
     num_fixed_queries: 500 
 
 # ------------------- Visualization Parameters -------------------
