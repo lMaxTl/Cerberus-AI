@@ -12,16 +12,20 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 import numpy as np
+import unittest
 
 # Add parent directory to path to allow imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.factory import ModelFactory, AttackFactory
 from core.registry import model_registry, attack_registry
-from tests.utils.dummy_model import DummyModel
+from tests.utils.dummy_model import DummyModel, SimpleMNISTModel
 from attacks.whitebox.jacobian_based_attack import JacobianBasedAttack
-from attacks.tramer_linesearch_attack import TramerLineSearchAttack
-from attacks.papernot_attack import PapernotAttack
+from attacks.blackbox.tramer_linesearch_attack import TramerLineSearchAttack
+from attacks.blackbox.papernot_attack import PapernotAttack
+from defenses.prada_client_defense import PradaClientDefense
+from models.defended_model import DefendedModel
+from distributed.distributed_attack_manager import DistributedAttackManager, AttackConfig
 
 # Configure logging
 logging.basicConfig(
@@ -158,11 +162,110 @@ def run_integration_test():
     logger.info("Integration test completed successfully")
     return test_results
 
-if __name__ == "__main__":
-    try:
+def test_distributed_prada_client_defense_query_distribution():
+    """
+    Tests the query distribution and PradaClientDefense tracking in a distributed attack setup.
+    """
+    logger.info("Starting distributed PradaClientDefense query distribution test...")
+
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    input_shape = (1, 28, 28)
+    num_classes = 10
+    num_clients = 3
+    # num_queries will be defined after PradaClientDefense instantiation to ensure consistency.
+
+    # 1. Setup
+    # Simple MNIST model
+    target_model = SimpleMNISTModel(num_classes=num_classes, device=device)
+
+    # Wrap with PradaClientDefense
+    # Note: The original defense_config['args'] had parameters not directly
+    # used by PradaClientDefense constructor. We use direct parameters here.
+    prada_defense = PradaClientDefense(
+        device=device,
+        detection_threshold_delta=0.05,
+        min_set_size_for_d_prime=3,    # Min samples in D' for Shapiro-Wilk. Min is 3 for shapiro.
+        max_samples_per_class_Gc=50,   # Keep memory low for tests
+        history_D_size=50              # Keep memory low for tests
+    )
+    defended_model = DefendedModel(target_model, prada_defense)
+
+    # DistributedAttackManager
+    # Adjust num_queries to ensure enough samples for PRADA's D' set.
+    # If min_set_size_for_d_prime is 3, we need at least 3 d_min values in D' per client.
+    # Each query (if d_min > 0) adds to D.
+    # Let's use num_queries = 15, so each of 3 clients gets 5 queries.
+    num_queries = 15
+    dummy_data = torch.randn(num_queries, *input_shape).to(device) # Create dummy_data with new num_queries
+
+    dist_attack_config = AttackConfig(num_clients=num_clients)
+    manager = DistributedAttackManager(
+        attack_config=dist_attack_config,
+        coordination_strategy="round_robin"
+    )
+
+    logger.info(f"Setup complete: {num_clients} clients, {num_queries} total queries planned.")
+
+    # 2. Execution
+    logger.info("Executing queries through DistributedAttackManager...")
+    for i in range(num_queries):
+        query_input = dummy_data[i:i+1] # Send one sample at a time
+        manager.query(defended_model, query_input)
+
+    logger.info("Query execution finished.")
+
+    # 3. Verification
+    logger.info("Verifying defense statistics...")
+
+    # Access PradaClientDefense instance
+    active_defense = defended_model.defense
+    assert isinstance(active_defense, PradaClientDefense), "Active defense is not PradaClientDefense"
+
+    defense_stats = active_defense.get_stats()
+    prada_client_stats = defense_stats.get('prada_client_stats', {})
+
+    # Check number of clients tracked
+    assert len(prada_client_stats) == num_clients, \
+        f"Expected {num_clients} client stats, got {len(prada_client_stats)}. Stats: {prada_client_stats}"
+
+    # Check query distribution
+    expected_queries_per_client = num_queries // num_clients
+    for client_id_str, client_data in prada_client_stats.items():
+        # total_queries in client_stats from PRADA refers to queries processed by PRADA for that client
+        assert client_data['total_queries'] == expected_queries_per_client, \
+            f"Client {client_id_str}: Expected {expected_queries_per_client} PRADA-processed queries, got {client_data['total_queries']}"
+
+        # Check detection state. With random data and low query count, detection is unlikely
+        # unless detection_threshold_delta is very low, or d_min values happen to be non-normal.
+        # For this test, the primary goal is to check query distribution.
+        # We log the detection state and Shapiro-W value for debugging/observation.
+        logger.info(f"Client {client_id_str} detection state: {active_defense.get_client_detection_state(client_id_str)}, "
+                    f"Shapiro-W: {client_data.get('last_shapiro_w', 'N/A')}, "
+                    f"D size: {client_data.get('total_d_min_in_D', 'N/A')}")
+        # Depending on the test's strictness, one might assert not active_defense.get_client_detection_state(client_id_str)
+        # if the parameters (delta, data randomness) make detection highly improbable.
+
+    total_queries_manager = manager.get_total_queries()
+    assert total_queries_manager == num_queries, \
+        f"Manager total queries: Expected {num_queries}, got {total_queries_manager}"
+
+    logger.info("PradaClientDefense query distribution test completed successfully.")
+    return {'success': True, 'num_clients': num_clients, 'queries_per_client': expected_queries_per_client}
+
+
+class TestIntegration(unittest.TestCase):
+    def test_main_integration(self):
         results = run_integration_test()
-        print(f"Test results: {results}")
-        sys.exit(0)
-    except Exception as e:
-        logger.exception(f"Integration test failed: {e}")
-        sys.exit(1)
+        self.assertTrue(results['success'])
+
+    def test_prada_distributed_integration(self):
+        # Ensure SimpleMNISTModel is registered if not already
+        if 'simple_mnist_model' not in model_registry.list():
+            model_registry.register('simple_mnist_model')(SimpleMNISTModel)
+
+        results = test_distributed_prada_client_defense_query_distribution()
+        self.assertTrue(results['success'])
+
+if __name__ == "__main__":
+    # This allows running tests via `python tests/integration_test.py`
+    unittest.main()
