@@ -130,7 +130,7 @@ class PradaClientDefense(BaseDefense):
             client_id = str(uuid.uuid4())
         self.current_client_id = client_id
         self._initialize_client_data(client_id)
-        # logger.debug(f"Set current client to {client_id}") # Can be very verbose
+        logger.debug(f"Set current client to {client_id}")
 
     def _update_Tc(self, client_id: str, class_label: int) -> None:
         """Updates Tc for a given client and class based on current DGc."""

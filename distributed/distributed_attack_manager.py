@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from typing import Any, Dict, List, Optional, Type
+import torch
 
 from distributed.interfaces.coordination_interface import CoordinationInterface
 from distributed.round_robin import RoundRobinCoordinator
@@ -89,19 +90,73 @@ class DistributedAttackManager:
             coordinator_class = RoundRobinCoordinator
         
         return coordinator_class(num_clients=num_clients)
-    
     def query(self, target_model: BaseModel, inputs: Any) -> Any:
         """
-        Performs a query to the target model using the next client.
+        Performs queries to the target model, using a different client for each input.
         
         Args:
             target_model: Target model to query
-            inputs: Input data for the query
+            inputs: Input data for the query (can be batch or single input)
             
         Returns:
-            Model predictions
+            Model predictions (aggregated if batch input)
         """
-        # Get the next client ID
+        # Handle single input case
+        if not hasattr(inputs, '__len__') or (hasattr(inputs, 'dim') and inputs.dim() == 0):
+            return self._query_single(target_model, inputs)
+        
+        # Handle batch inputs - iterate over each input and use different client
+        batch_predictions = []
+        batch_probabilities = []
+        
+        # Convert inputs to individual samples
+        if hasattr(inputs, 'shape') and len(inputs.shape) > 1:
+            # Tensor with batch dimension
+            for i in range(inputs.shape[0]):
+                single_input = inputs[i:i+1]  # Keep batch dimension with size 1
+                prediction = self._query_single(target_model, single_input)
+                
+                if isinstance(prediction, tuple):
+                    batch_predictions.append(prediction[0])
+                    if prediction[1] is not None:
+                        batch_probabilities.append(prediction[1])
+                else:
+                    batch_predictions.append(prediction)
+        else:
+            # List or other iterable
+            for single_input in inputs:
+                prediction = self._query_single(target_model, single_input)
+                
+                if isinstance(prediction, tuple):
+                    batch_predictions.append(prediction[0])
+                    if prediction[1] is not None:
+                        batch_probabilities.append(prediction[1])
+                else:
+                    batch_predictions.append(prediction)
+        
+        # Concatenate all predictions
+        if batch_predictions:
+            if isinstance(batch_predictions[0], torch.Tensor):
+                combined_predictions = torch.cat(batch_predictions, dim=0)
+                combined_probabilities = torch.cat(batch_probabilities, dim=0) if batch_probabilities else None
+                return (combined_predictions, combined_probabilities) if combined_probabilities is not None else combined_predictions
+            else:
+                return batch_predictions
+        
+        return None
+    
+    def _query_single(self, target_model: BaseModel, single_input: Any) -> Any:
+        """
+        Performs a single query to the target model using the next client.
+        
+        Args:
+            target_model: Target model to query
+            single_input: Single input data for the query
+            
+        Returns:
+            Model predictions for the single input
+        """
+        # Get the next client ID for this specific input
         client_id = self.coordinator.get_next_client_id()
         
         # Set client context if the target model requires it
@@ -110,14 +165,14 @@ class DistributedAttackManager:
 
         # Perform the query
         start_time = time.time()
-        predictions = target_model.predict(inputs, is_attacker_query=True)
+        predictions = target_model.predict(single_input, is_attacker_query=True)
         end_time = time.time()
         
         # Register the query
         query_info = {
             'timestamp': time.time(),
             'duration': end_time - start_time,
-            'input_shape': self._get_shape(inputs),
+            'input_shape': self._get_shape(single_input),
             'output_shape': self._get_shape(predictions[0]) if isinstance(predictions, tuple) else self._get_shape(predictions)
         }
         
