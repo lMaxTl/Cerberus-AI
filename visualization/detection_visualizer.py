@@ -283,6 +283,50 @@ class DetectionVisualizer(BaseVisualizer):
             filename = f'{detection_name.replace(" ", "_").lower()}_query_patterns_tsne.png'
         return self.save_plot(fig, filename)
 
+    def plot_l2_prada_distance_distributions(
+        self,
+        data_groups: List[Tuple[Union[np.ndarray, List, torch.Tensor], str]],
+        plot_title: str = "PRADA D_min Distributions",
+        filename: Optional[str] = None,
+        **kwargs
+    ) -> str:
+        """
+        Create a 2x2 grid of histograms for L2 distance distributions.
+        Args:
+            data_groups: List of tuples (distances, label)
+            plot_title: Main title for the plot
+            filename: Name of the output file (without path)
+            **kwargs: Additional keyword arguments for plotting
+
+        
+        Returns:
+            Path to the saved visualization
+
+        """
+        if len(data_groups) != 4:
+            raise ValueError("This function is designed to create a 2x2 grid, so 4 data groups are expected.")
+        
+        # Create figure
+        fig, axs = plt.subplots(2, 2, figsize=kwargs.get('figsize', (12, 10)))
+        axs = axs.flatten()  # Flatten for easy iteration
+        
+        # Plot each group
+        for i, (distances, label) in enumerate(data_groups):
+            # Convert to numpy if needed
+            distances = self.to_numpy(distances)
+            
+            axs[i].hist(distances, bins=20, alpha=0.7, color='skyblue', edgecolor='black')
+            axs[i].set_xlabel(f'L2 distance ({label})')
+            axs[i].set_ylabel('Count')
+            axs[i].grid(True, linestyle='--', alpha=0.6)
+
+        plt.tight_layout(rect=[0, 0, 1, 0.96])
+
+        if filename is None:
+            filename = f'{plot_title.replace(" ", "_").lower()}_l2_distances.png'
+        
+        return self.save_plot(fig, filename)
+
     
     def plot_l2_distance_distributions(
         self,
