@@ -461,7 +461,10 @@ class ExperimentRunner:
                 coordination_strategy=dist_cfg.get('coordination_strategy', "round_robin"),
                 log_dir=attack_log_dir
             )
-            
+            logger.info(f"ATTACK PHASE: Initialized DistributedAttackManager with "
+                        f"{distributed_manager.attack_config.num_clients} clients and "
+                        f"'{distributed_manager.coordinator.strategy_name}' coordination strategy.")
+
             # Determine target model
             model_to_attack = self.defended_target_model if self.active_defense else self.target_model
             

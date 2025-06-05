@@ -41,9 +41,9 @@ attack_params:
   args:
     num_duplication_rounds: 3
     expansion_factor: 4
-    epsilon_fgsm: 0.03137254901     # 8/255
-    num_iter_fgsm: 10
-    alpha_fgsm: 0.00784313725      # 2/255
+    epsilon_mifgsm: 0.03137254901     # 8/255
+    num_iter_mifgsm: 10
+    alpha_mifgsm: 0.00784313725      # 2/255
     mifgsm_decay: 1.0
     hyperparam_search_budget: 15   # Reduziert für Tests
     cv_folds: 2                    # Reduziert für Tests
