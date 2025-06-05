@@ -6,6 +6,7 @@ that can be reused by specific defense implementations.
 """
 
 import logging
+import sys
 from typing import Optional, Dict, Any, List
 import torch
 import numpy as np
@@ -51,7 +52,7 @@ class BaseDefense(DefenseInterface):
         # Query history for analysis
         self.query_history: List[Dict[str, Any]] = []
         self.store_history = kwargs.get('store_history', False)
-        self.max_history_size = kwargs.get('max_history_size', 10000000)
+        self.max_history_size = kwargs.get('max_history_size', sys.maxsize)
         
         logger.info(f"Initialized {self.defense_name} defense on {self.device}")
     

@@ -5,13 +5,11 @@ This module provides the ExperimentRunner class for orchestrating model stealing
 """
 
 import os
-import json
-import sys
 import yaml
 import time
 import logging
 import datetime
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional
 import torch
 import numpy as np
 
@@ -181,6 +179,10 @@ class BenignSimulationPhase(ExperimentPhase):
             logger.info(f"Skipping benign simulation (0 queries calculated/configured)")
             return
         
+        if self.experiment_runner.validation_loader is None:
+            logger.warning("Validation loader is not available for BenignSimulationPhase. Skipping.")
+            return
+        
         # Set up distributed manager for benign users
         benign_log_dir = os.path.join(self.experiment_runner.log_dir, f'benign_user_logs_{self.name}')
         os.makedirs(benign_log_dir, exist_ok=True)
@@ -198,7 +200,7 @@ class BenignSimulationPhase(ExperimentPhase):
             validation_loader=self.experiment_runner.validation_loader,
             target_model=model_to_query,
             distributed_manager=benign_manager,
-            device=self.experiment_runner.device
+            device=str(self.experiment_runner.device)
         )
         
         # Perform queries
@@ -267,6 +269,7 @@ class ExperimentRunner:
         self.active_defense: Optional[DefenseInterface] = None
         
         self.attack_instance: Optional[AttackInterface] = None
+        self.distributed_attack_manager: Optional[DistributedAttackManager] = None
         
         # Results storage
         self.results: Dict[str, Any] = {
@@ -352,6 +355,10 @@ class ExperimentRunner:
             self.validation_loader = self.data_handler.get_validation_loader(
                 batch_size=data_config['batch_size']
             )
+
+            if self.validation_loader is None:
+                 logger.warning("Validation loader was not created by the data handler. BenignUser in attack phase might not function as expected.")
+
             
             self.initial_seed_loader = self.data_handler.get_seed_loader(
                 seed_size=data_config.get('initial_seed_size', 100),
@@ -448,45 +455,67 @@ class ExperimentRunner:
         Initializes the attack.
         """
         logger.info("--- Initializing Attack ---")
-        attack_config = self.config['attack_params']
+        attack_params_config = self.config.get('attack_params') # The whole block for attack
+        if not attack_params_config:
+            logger.info("No attack parameters configured. Skipping attack initialization.")
+            self.attack_instance = None
+            return
         
         try:
-            # Set up distributed attack manager
-            dist_cfg = attack_config.get('distributed_attack_manager', {})
-            attack_log_dir = os.path.join(self.log_dir, attack_config.get('attack_name', 'attack_logs'))
-            os.makedirs(attack_log_dir, exist_ok=True)
+            # Set up distributed attack manager for the main attack phase
+            dist_cfg = attack_params_config.get('distributed_attack_manager', {})
+            attack_log_dir_name = attack_params_config.get('attack_name', 'main_attack_dist_logs')
+            attack_dist_log_dir = os.path.join(self.log_dir, attack_log_dir_name)
+            os.makedirs(attack_dist_log_dir, exist_ok=True)
             
-            distributed_manager = DistributedAttackManager(
+            self.distributed_attack_manager = DistributedAttackManager(
                 AttackConfig(num_clients=dist_cfg.get('num_clients', 1)),
                 coordination_strategy=dist_cfg.get('coordination_strategy', "round_robin"),
-                log_dir=attack_log_dir
+                log_dir=attack_dist_log_dir
             )
-            logger.info(f"ATTACK PHASE: Initialized DistributedAttackManager with "
-                        f"{distributed_manager.attack_config.num_clients} clients and "
-                        f"'{distributed_manager.coordinator.strategy_name}' coordination strategy.")
+            logger.info(f"ATTACK PHASE: Initialized main DistributedAttackManager with "
+                        f"{self.distributed_attack_manager.attack_config.num_clients} clients and "
+                        f"'{self.distributed_attack_manager.coordinator.strategy_name}' coordination strategy.")
 
-            # Determine target model
+            # Determine which model to attack (defended or original)
             model_to_attack = self.defended_target_model if self.active_defense else self.target_model
+            if not model_to_attack:
+                 raise ValueError("Target model (or defended version) not available for attack initialization.")
+
+            # Prepare substitute model class and args
+            sub_model_config = attack_params_config['substitute_model_params']
+            sub_model_class = ModelFactory.import_class(
+                sub_model_config['module'],
+                sub_model_config['class_name']
+            )
+            sub_model_args = {
+                **sub_model_config.get('args', {}),
+                'device': str(self.device) # Ensure device is passed to sub model
+            }
+
+            # Get the validation loader for BenignUser initialization in BaseAttack
+            # self.validation_loader should be populated by _init_data_handler by now
+            benign_loader_for_attack = self.validation_loader
+            if benign_loader_for_attack is None:
+                logger.warning(
+                    "self.validation_loader is None during _init_attack. "
+                    "If benign_query_percentage > 0 in attack_params, BenignUser in BaseAttack might not be properly initialized."
+                )
             
-            # Create attack instance
+            # Create attack instance using AttackFactory
             self.attack_instance : AttackInterface = AttackFactory.create_attack(
-                attack_config,
+                config=attack_params_config, 
                 target_model=model_to_attack,
-                substitute_model_class=ModelFactory.import_class(
-                    attack_config['substitute_model_params']['module'],
-                    attack_config['substitute_model_params']['class_name']
-                ),
-                substitute_model_args={
-                    **attack_config['substitute_model_params'].get('args', {}),
-                    'device': str(self.device)
-                },
+                substitute_model_class=sub_model_class,
+                substitute_model_args=sub_model_args,
                 initial_seed_loader=self.initial_seed_loader,
-                distributed_attack_manager=distributed_manager,
+                distributed_attack_manager=self.distributed_attack_manager, 
                 device=str(self.device),
-                attack_name=attack_config.get('attack_name', 'GenericAttack')
+                attack_name=attack_params_config.get('attack_name', 'GenericAttack'),
+                benign_user_validation_loader=benign_loader_for_attack
             )
             
-            logger.info(f"Attack {self.attack_instance.__class__.__name__} initialized")
+            logger.info(f"Attack {self.attack_instance.__class__.__name__} initialized: {self.attack_instance.attack_name}")
             
         except Exception as e:
             logger.exception(f"Error initializing attack: {e}")
@@ -606,6 +635,7 @@ class ExperimentRunner:
                 benign_simulation_results = self.results.get('phases', {}).get('benign_simulation', {})
                 benign_queries_tensor = benign_simulation_results.get('benign_queries')
 
+
                 logger.info(f"Generating Decision Boundary Plot (PCA) for Attack")
                 attack_visualizer_instance.plot_decision_boundary_with_queries(
                     model=self.target_model,
@@ -705,8 +735,8 @@ class ExperimentRunner:
                     logger.info(f"Generating Threshold Analysis for {defense_name_str}")
                     try:
                         detection_viz.plot_detection_threshold_analysis(
-                            fpr_values=roc_fpr, # Renamed from fpr to fpr_values for clarity
-                            tpr_values=roc_tpr, # Renamed from tpr to tpr_values for clarity
+                            fpr_values=roc_fpr,
+                            tpr_values=roc_tpr,
                             thresholds=roc_thresholds,
                             detection_name=defense_name_str,
                             filename=f"{plot_filename_base}_threshold_analysis.png"
@@ -720,7 +750,7 @@ class ExperimentRunner:
                 normal_query_features = defense_stats.get('normal_query_features')
                 attack_query_features = defense_stats.get('attack_query_features')
 
-                if normal_query_features is not None and attack_query_features is not None: # Can be empty lists
+                if normal_query_features is not None and attack_query_features is not None:
                     logger.info(f"Generating Query Patterns t-SNE Plot for {defense_name_str}")
                     try:
                         detection_viz.plot_query_patterns(
@@ -747,7 +777,7 @@ class ExperimentRunner:
                             cumulative_detection_counts=cumulative_detections_ts, 
                             actual_attack_timesteps=actual_attack_indices_ts, 
                             detection_name=defense_name_str,
-                            total_queries_in_history=total_hist_queries, # Pass the actual length
+                            total_queries_in_history=total_hist_queries,
                             filename=f"{plot_filename_base}_detection_over_time.png"
                         )
                     except Exception as e:

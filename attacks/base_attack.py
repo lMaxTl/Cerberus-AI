@@ -6,12 +6,15 @@ that can be reused by specific attack implementations.
 """
 
 import logging
+import random
+import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple, Type
 import torch
 from torch.utils.data import DataLoader
 
 from attacks.interfaces.attack_interface import AttackInterface
+from simulators.benign_user import BenignUser
 from models.base_model import BaseModel
 from core.resource_manager import ResourceManager
 
@@ -34,6 +37,8 @@ class BaseAttack(AttackInterface):
         initial_seed_loader: Optional[DataLoader] = None,
         distributed_attack_manager: Optional[Any] = None,
         device: str = None,
+        benign_query_percentage: float = 0.0,
+        benign_user_validation_loader: Optional[DataLoader] = None,
         **kwargs
     ):
         """
@@ -47,6 +52,8 @@ class BaseAttack(AttackInterface):
             initial_seed_loader: DataLoader with initial, unlabeled data points
             distributed_attack_manager: Manager for distributed attacks
             device: Device to use ('cpu', 'cuda', or specific GPU index)
+            benign_query_percentage: Percentage of queries to be made by benign users.
+            benign_user_validation_loader: DataLoader for benign user validation.
             **kwargs: Additional keyword arguments for specific implementations
         """
         self.target_model = target_model
@@ -55,6 +62,8 @@ class BaseAttack(AttackInterface):
         self.substitute_model_args = substitute_model_args
         self.initial_seed_loader = initial_seed_loader
         self.distributed_attack_manager = distributed_attack_manager
+        self.benign_query_percentage = benign_query_percentage
+        self.benign_user_validation_loader = benign_user_validation_loader
         
         self.resource_manager = ResourceManager(preferred_device=device)
         self.device = self.resource_manager.get_device()
@@ -70,10 +79,20 @@ class BaseAttack(AttackInterface):
         self.query_count = 0
         self.query_history = []
         self.store_query_history = kwargs.get('store_query_history', False)
-        self.max_query_history = kwargs.get('max_query_history', 1000)
+        self.max_query_history = kwargs.get('max_query_history', sys.maxsize) 
         
         # Performance metrics
         self.metrics = {}
+
+        if self.benign_query_percentage > 0 and self.benign_user_validation_loader is not None:
+            self.benign_user = BenignUser(
+                validation_loader=self.benign_user_validation_loader,
+                target_model=self.target_model, # This will be wrapped by BenignModelWrapper inside BenignUser
+                distributed_manager=self.distributed_attack_manager,
+                device=str(self.device)
+            )
+        else:
+            self.benign_user = None
         
         logger.info(f"Initialized {self.attack_name} targeting {target_model.get_model_info().get('model_name', 'Unknown')} "
                    f"with substitute {self.substitute_model_class.__name__} on device {self.device}")
@@ -115,87 +134,295 @@ class BaseAttack(AttackInterface):
         """
         raise NotImplementedError("Subclasses must implement _perform_attack()")
     
-    def query_target(self, inputs: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        """
-        Queries the target model with the given inputs.
+    def query_target(self, inputs: torch.Tensor) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
+        original_attack_inputs = inputs
+        num_original_attack_queries = original_attack_inputs.size(0)
         
-        Args:
-            inputs: Input data
+        if num_original_attack_queries == 0:
+            logger.debug(f"Attack '{self.attack_name}': query_target received 0 inputs. Returning None.")
+            return None, None
+
+        final_predictions: Optional[torch.Tensor] = None
+        final_confidences: Optional[torch.Tensor] = None
+
+        if self.benign_user is not None and self.benign_query_percentage > 0:
+            attack_input_tensor_idx = 0
+            collected_attack_predictions: List[torch.Tensor] = []
+            collected_attack_confidences: List[Optional[torch.Tensor]] = []
+
+            if self.benign_query_percentage >= 1.0:
+                logger.info(
+                    f"Attack '{self.attack_name}' in 'query_target': benign_query_percentage is "
+                    f"{self.benign_query_percentage*100:.2f}%. Original attack inputs ({num_original_attack_queries}) will be ignored. "
+                    f"An equivalent number of benign queries will be sent instead."
+                )
+                num_benign_to_send_in_schedule = num_original_attack_queries
+                num_attack_to_send_in_schedule = 0
+                query_types = ['benign'] * num_benign_to_send_in_schedule
+            else:
+                # Calculate total queries such that benign queries make up benign_query_percentage
+                # N_total = N_attack / (1 - p_benign)
+                num_total_queries_in_schedule = round(num_original_attack_queries / (1.0 - self.benign_query_percentage))
+                num_benign_to_send_in_schedule = num_total_queries_in_schedule - num_original_attack_queries
+                if num_benign_to_send_in_schedule < 0: 
+                    num_benign_to_send_in_schedule = 0 # Should not happen if p_benign < 1.0
+                
+                num_attack_to_send_in_schedule = num_original_attack_queries
+                query_types = ['attack'] * num_attack_to_send_in_schedule + ['benign'] * num_benign_to_send_in_schedule
+                random.shuffle(query_types)
+
+            logger.debug(
+                f"Attack '{self.attack_name}' in 'query_target': Interleaving. "
+                f"Original attacks: {num_original_attack_queries}, Scheduled benign: {num_benign_to_send_in_schedule}, "
+                f"Scheduled attacks: {num_attack_to_send_in_schedule}, Total schedule: {len(query_types)}"
+            )
             
-        Returns:
-            Tuple of (predicted_labels, confidence_scores)
-        """
-        # Move inputs to the correct device
-        inputs = self.resource_manager.to_device(inputs)
-        
-        # Query the target model
-        start_time = time.time()
-        predictions, confidences = self.target_model.predict(inputs, is_attacker_query=True)
-        end_time = time.time()
-        
-        # Update query count
-        self.query_count += inputs.size(0)
-        
-        # Store query information if enabled
-        if self.store_query_history:
-            query_info = {
-                'timestamp': time.time(),
-                'inputs': inputs.cpu().clone(),
-                'inputs_shape': inputs.shape,
-                'query_time': end_time - start_time
-            }
-            self.query_history.append(query_info)
+            for query_idx, query_type in enumerate(query_types):
+                query_processing_start_time = time.time()
+                
+                if query_type == 'attack':
+                    if attack_input_tensor_idx < num_original_attack_queries:
+                        current_input_sample = original_attack_inputs[attack_input_tensor_idx:attack_input_tensor_idx+1]
+                        current_input_sample_device = self.resource_manager.to_device(current_input_sample)
+                        
+                        pred, conf = self.target_model.predict(current_input_sample_device, is_attacker_query=True)
+                        
+                        if pred is not None: collected_attack_predictions.append(pred)
+                        collected_attack_confidences.append(conf if pred is not None else None) 
+                        
+                        self.query_count += 1
+                        attack_input_tensor_idx += 1
+                        
+                        if self.store_query_history:
+                            self.query_history.append({
+                                'timestamp': time.time(),
+                                'inputs': current_input_sample.cpu().clone(),  
+                                'inputs_shape': current_input_sample.shape, 
+                                'query_time': time.time() - query_processing_start_time, 
+                                'query_type': 'attack_interleaved',
+                                'outputs_predictions_shape': pred.shape if pred is not None else 'None',
+                                'distributed': False
+                            })
+                    else:
+                        logger.warning(f"Attack '{self.attack_name}': Scheduled 'attack', but no original attack inputs left. Skipping.")
+                        continue
+
+                elif query_type == 'benign':
+                    benign_sample_cpu = self.benign_user._get_next_batch(1) 
+                    if benign_sample_cpu is not None and benign_sample_cpu.size(0) > 0:
+                        benign_sample_device = self.resource_manager.to_device(benign_sample_cpu)
+                        benign_pred, _ = self.benign_user.target_model.predict(benign_sample_device, is_attacker_query=False) # is_attacker_query=False for benign
+                        # self.query_count += 1
+                        if self.store_query_history:
+                            self.query_history.append({
+                                'timestamp': time.time(),
+                                'inputs': benign_sample_cpu.clone(),  
+                                'inputs_shape': benign_sample_cpu.shape, 
+                                'query_time': time.time() - query_processing_start_time, 
+                                'query_type': 'benign_interleaved',
+                                'outputs_predictions_shape': benign_pred.shape if benign_pred is not None else 'None',
+                                'distributed': False 
+                            })
+                    else:
+                        logger.warning(f"Attack '{self.attack_name}': Scheduled 'benign', but BenignUser failed to provide a sample. Skipping.")
+                        continue
+                
+                if self.store_query_history and len(self.query_history) > self.max_query_history:
+                    self.query_history = self.query_history[-self.max_query_history:]
+
+            if collected_attack_predictions:
+                final_predictions = torch.cat(collected_attack_predictions, dim=0)
+                # Handle confidences carefully, as some might be None
+                # Only concatenate if all entries in collected_attack_confidences are not None and list is not empty
+                if all(c is not None for c in collected_attack_confidences) and collected_attack_confidences:
+                     final_confidences = torch.cat([c for c in collected_attack_confidences if c is not None], dim=0)
+                elif any(c is not None for c in collected_attack_confidences): # Some had confidences, some did not.
+                     logger.warning(
+                        f"Attack '{self.attack_name}': Not all processed attack queries had associated confidence scores. "
+                        f"Collected {len(collected_attack_predictions)} predictions but only some had confidences. "
+                        f"Final confidences will be None."
+                    )
+                     final_confidences = None
+                # If no confidences were collected (all were None or list empty), final_confidences remains None
+
+            if num_attack_to_send_in_schedule == 0 and num_original_attack_queries > 0 :
+                logger.info(
+                    f"Attack '{self.attack_name}': No attack queries were scheduled for the {num_original_attack_queries} original inputs "
+                    f"due to benign_query_percentage={self.benign_query_percentage*100:.2f}%. Returning None for predictions/confidences."
+                )
             
-            # Limit history size
-            if len(self.query_history) > self.max_query_history:
-                self.query_history = self.query_history[-self.max_query_history:]
-        
-        return predictions, confidences
-    
-    def query_target_distributed(self, inputs: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-        """
-        Queries the target model using the distributed attack manager.
-        
-        Args:
-            inputs: Input data
+            return final_predictions, final_confidences
+
+        else: # No benign interleaving (original behavior or benign_percentage is 0)
+            inputs_device = self.resource_manager.to_device(original_attack_inputs)
+            query_processing_start_time = time.time()
+            predictions, confidences = self.target_model.predict(inputs_device, is_attacker_query=True)
+            self.query_count += num_original_attack_queries # Increment by the batch size
             
-        Returns:
-            Tuple of (predicted_labels, confidence_scores)
-        """
+            if self.store_query_history:
+                self.query_history.append({
+                    'timestamp': time.time(), 
+                    'inputs': original_attack_inputs.cpu().clone() if original_attack_inputs is not None else None, # Store original inputs
+                    'inputs_shape': original_attack_inputs.shape, 
+                    'query_time': time.time() - query_processing_start_time, 
+                    'query_type': 'attack_batch_direct', # Mark as non-interleaved
+                    'outputs_predictions_shape': predictions.shape if predictions is not None else 'None',
+                    # Optionally store predictions/confidences if small enough and desired
+                    # 'outputs_predictions': predictions.cpu().clone() if predictions is not None else None,
+                    # 'outputs_confidences': confidences.cpu().clone() if confidences is not None else None,
+                })
+                if len(self.query_history) > self.max_query_history:
+                    self.query_history = self.query_history[-self.max_query_history:]
+            return predictions, confidences
+
+    def query_target_distributed(self, inputs: torch.Tensor) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
         if self.distributed_attack_manager is None:
-            logger.warning("No distributed attack manager available. Using direct query.")
+            logger.warning(
+                f"Attack '{self.attack_name}': No distributed attack manager available for query_target_distributed. "
+                f"Falling back to local query_target, which will perform interleaving if configured."
+            )
             return self.query_target(inputs)
-        
-        # Move inputs to the correct device
-        inputs = self.resource_manager.to_device(inputs)
-        
-        # Query using distributed manager
-        start_time = time.time()
-        predictions, confidences = self.distributed_attack_manager.query(self.target_model, inputs)
-        end_time = time.time()
-        
-        # Update query count (distributed manager also tracks this)
-        self.query_count += inputs.size(0)
-        
-        # Store query information if enabled
-        if self.store_query_history:
-            query_info = {
-                'timestamp': time.time(),
-                'inputs': inputs.cpu().clone(),
-                'inputs_shape': inputs.shape,
-                'query_time': end_time - start_time,
-                #'outputs_predictions': predictions.cpu().clone(), 
-                #'outputs_confidences': confidences.cpu().clone() if confidences is not None else None, 
-                'distributed': True                
-            }
-            self.query_history.append(query_info)
+
+        original_attack_inputs = inputs
+        num_original_attack_queries = original_attack_inputs.size(0)
+
+        if num_original_attack_queries == 0:
+            logger.debug(f"Attack '{self.attack_name}': query_target_distributed received 0 inputs. Returning None.")
+            return None, None
+
+        final_predictions: Optional[torch.Tensor] = None
+        final_confidences: Optional[torch.Tensor] = None
+
+        if self.benign_user is not None and self.benign_query_percentage > 0:
+            attack_input_tensor_idx = 0
+            collected_attack_predictions: List[torch.Tensor] = []
+            collected_attack_confidences: List[Optional[torch.Tensor]] = []
+
+            if self.benign_query_percentage >= 1.0:
+                logger.info(
+                    f"Attack '{self.attack_name}' in 'query_target_distributed': benign_query_percentage is "
+                    f"{self.benign_query_percentage*100:.2f}%. Original attack inputs ({num_original_attack_queries}) will be ignored. "
+                    f"An equivalent number of benign queries will be sent via distributed manager."
+                )
+                num_benign_to_send_in_schedule = num_original_attack_queries
+                num_attack_to_send_in_schedule = 0
+                query_types = ['benign'] * num_benign_to_send_in_schedule
+            else:
+                num_total_queries_in_schedule = round(num_original_attack_queries / (1.0 - self.benign_query_percentage))
+                num_benign_to_send_in_schedule = num_total_queries_in_schedule - num_original_attack_queries
+                if num_benign_to_send_in_schedule < 0:
+                    num_benign_to_send_in_schedule = 0
+                
+                num_attack_to_send_in_schedule = num_original_attack_queries
+                query_types = ['attack'] * num_attack_to_send_in_schedule + ['benign'] * num_benign_to_send_in_schedule
+                random.shuffle(query_types)
+
+            logger.debug(
+                f"Attack '{self.attack_name}' in 'query_target_distributed': Interleaving. "
+                f"Original attacks: {num_original_attack_queries}, Scheduled benign: {num_benign_to_send_in_schedule}, "
+                f"Scheduled attacks: {num_attack_to_send_in_schedule}, Total schedule: {len(query_types)}"
+            )
+
+            for query_idx, query_type in enumerate(query_types):
+                query_processing_start_time = time.time()
+                
+                if query_type == 'attack':
+                    if attack_input_tensor_idx < num_original_attack_queries:
+                        current_input_sample = original_attack_inputs[attack_input_tensor_idx:attack_input_tensor_idx+1]
+                        # Device transfer for the single sample before sending to distributed manager
+                        current_input_sample_device = self.resource_manager.to_device(current_input_sample) 
+                        
+                        # Query using distributed manager FOR A SINGLE ATTACK SAMPLE
+                        pred, conf = self.distributed_attack_manager.query(self.target_model, current_input_sample_device)
+                        
+                        if pred is not None: collected_attack_predictions.append(pred)
+                        collected_attack_confidences.append(conf if pred is not None else None)
+                        
+                        self.query_count += 1 # Each call to distributed_attack_manager.query with 1 sample is 1 query
+                        attack_input_tensor_idx += 1
+                        
+                        if self.store_query_history:
+                            self.query_history.append({
+                                'timestamp': time.time(),
+                                'inputs': current_input_sample.cpu().clone(), 
+                                'inputs_shape': current_input_sample.shape,
+                                'query_time': time.time() - query_processing_start_time, 
+                                'query_type': 'attack_interleaved',
+                                'outputs_predictions_shape': pred.shape if pred is not None else 'None', 
+                                'distributed': True
+                            })
+                    else:
+                        logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'attack', but no original inputs left. Skipping.")
+                        continue
+
+
+                elif query_type == 'benign':
+                    benign_sample_cpu = self.benign_user._get_next_batch(1)
+                    if benign_sample_cpu is not None and benign_sample_cpu.size(0) > 0:
+                        benign_sample_device = self.resource_manager.to_device(benign_sample_cpu)
+                        benign_pred, _ = self.distributed_attack_manager.query(self.benign_user.target_model, benign_sample_device)
+                        # self.query_count += 1 
+                        if self.store_query_history:
+                            self.query_history.append({
+                                'timestamp': time.time(),
+                                'inputs': benign_sample_cpu.clone(), 
+                                'inputs_shape': benign_sample_cpu.shape,
+                                'query_time': time.time() - query_processing_start_time,
+                                'query_type': 'benign_distributed_interleaved',
+                                'outputs_predictions_shape': benign_pred.shape if benign_pred is not None else 'None',
+                                'distributed': True
+                            })
+                    else:
+                        logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'benign', but BenignUser failed to provide sample. Skipping.")
+                        continue
+                
+                if self.store_query_history and len(self.query_history) > self.max_query_history:
+                    self.query_history = self.query_history[-self.max_query_history:]
+
+            if collected_attack_predictions:
+                final_predictions = torch.cat(collected_attack_predictions, dim=0)
+                valid_confs = [c for c in collected_attack_confidences if c is not None]
+                if len(valid_confs) == len(collected_attack_predictions) and valid_confs: # Ensure all had confs and list is not empty
+                    final_confidences = torch.cat(valid_confs, dim=0)
+                elif any(c is not None for c in collected_attack_confidences): # Some had confidences, some did not.
+                    logger.warning(
+                        f"Attack '{self.attack_name}' (distributed): Not all processed attack queries had associated confidence scores. "
+                        f"Collected {len(collected_attack_predictions)} predictions but only some had confidences. "
+                        f"Final confidences will be None."
+                    )
+                    final_confidences = None
             
-            # Limit history size
-            if len(self.query_history) > self.max_query_history:
-                self.query_history = self.query_history[-self.max_query_history:]
-        
-        return predictions, confidences
-    
+            if num_attack_to_send_in_schedule == 0 and num_original_attack_queries > 0:
+                 logger.info(
+                    f"Attack '{self.attack_name}' (distributed): No attack queries were scheduled for {num_original_attack_queries} original inputs "
+                    f"due to benign_query_percentage={self.benign_query_percentage*100:.2f}%. Returning None."
+                )
+
+            return final_predictions, final_confidences
+
+        else: 
+            if num_original_attack_queries == 0:
+                return None, None
+
+            inputs_device = self.resource_manager.to_device(original_attack_inputs)
+            query_processing_start_time = time.time()
+            predictions, confidences = self.distributed_attack_manager.query(self.target_model, inputs_device)
+            self.query_count += num_original_attack_queries 
+            
+            if self.store_query_history:
+                self.query_history.append({
+                    'timestamp': time.time(), 
+                    'inputs': original_attack_inputs.cpu().clone(),
+                    'inputs_shape': original_attack_inputs.shape,
+                    'query_time': time.time() - query_processing_start_time, 
+                    'query_type': 'attack_batch_distributed',
+                    'outputs_predictions_shape': predictions.shape if predictions is not None else 'None', 
+                    'distributed': True
+                })
+                if len(self.query_history) > self.max_query_history:
+                    self.query_history = self.query_history[-self.max_query_history:]
+            return predictions, confidences
+
     def evaluate_attack(self, test_loader: DataLoader) -> Dict[str, float]:
         """
         Evaluates the attack by comparing the stolen model to the target model.
@@ -263,15 +490,19 @@ class BaseAttack(AttackInterface):
             else:
                 inputs = batch
             
-            inputs = self.resource_manager.to_device(inputs)
+            inputs_device = self.resource_manager.to_device(inputs)
             
             # Get predictions from both models
-            target_preds, _ = self.target_model.predict(inputs, is_attacker_query=False)
-            stolen_preds, _ = self.stolen_model.predict(inputs)
+            target_preds, _ = self.target_model.predict(inputs_device, is_attacker_query=False)
+            stolen_preds, _ = self.stolen_model.predict(inputs_device) # Assuming stolen_model also expects device inputs
             
+            # Ensure predictions are on CPU for comparison if they aren't already
+            if isinstance(target_preds, torch.Tensor): target_preds = target_preds.cpu()
+            if isinstance(stolen_preds, torch.Tensor): stolen_preds = stolen_preds.cpu()
+
             # Count agreements
             agreement_count += (target_preds == stolen_preds).sum().item()
-            total_samples += inputs.size(0)
+            total_samples += inputs.size(0) # Use original input size before potential device move
         
         # Calculate agreement percentage
         agreement_percentage = (agreement_count / total_samples) * 100 if total_samples > 0 else 0
