@@ -155,4 +155,18 @@ class DefendedModel(ModelInterface):
     def is_classifier(self) -> bool:
         """Delegates classifier check to the target model."""
         return self._target_model.is_classifier()
+
+    def set_current_client(self, client_id: str) -> None:
+        """
+        Sets the current client ID for defenses that support client-specific contexts.
+        This method will call `set_current_client` on the underlying defense mechanism
+        if it has such a method.
+        """
+        if hasattr(self._defense, 'set_current_client'):
+            self._defense.set_current_client(client_id)
+        else:
+            # Log a warning if the defense doesn't support this, but don't fail.
+            # Some defenses might not be client-aware.
+            logger.debug(f"Defense {self._defense.__class__.__name__} does not have a "
+                         "set_current_client method. Client ID not set for defense.")
     
