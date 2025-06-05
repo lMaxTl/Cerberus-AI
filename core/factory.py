@@ -7,7 +7,8 @@ based on configuration.
 
 import importlib
 import logging
-from typing import Any, Dict, Optional, Type
+from typing import Any, Dict, Optional, Type 
+from torch.utils.data import DataLoader 
 
 from core.registry import model_registry, attack_registry, defense_registry, dataset_registry
 from models.interfaces.model_interface import ModelInterface
@@ -51,7 +52,7 @@ class ModelFactory(BaseFactory):
     """
     
     @staticmethod
-    def create_model(config: Dict[str, Any], device: str = None) -> ModelInterface:
+    def create_model(config: Dict[str, Any], device: Optional[str] = None) -> ModelInterface: 
         """
         Creates a model instance based on configuration.
         
@@ -105,10 +106,11 @@ class AttackFactory(BaseFactory):
         target_model: ModelInterface,
         substitute_model_class: Type[ModelInterface],
         substitute_model_args: Dict[str, Any],
-        initial_seed_loader: Any = None,
-        distributed_attack_manager: Any = None,
-        device: str = None,
-        attack_name: str = None
+        initial_seed_loader: Optional[DataLoader] = None,
+        distributed_attack_manager: Optional[Any] = None, 
+        device: Optional[str] = None, 
+        attack_name: Optional[str] = None, 
+        benign_user_validation_loader: Optional[DataLoader] = None 
     ) -> AttackInterface:
         """
         Creates an attack instance based on configuration.
@@ -122,6 +124,7 @@ class AttackFactory(BaseFactory):
             distributed_attack_manager: Manager for distributed attacks
             device: Device to use ('cpu', 'cuda', or specific GPU index)
             attack_name: Name for the attack
+            benign_user_validation_loader: DataLoader for benign user simulation during attack.
             
         Returns:
             Attack instance
@@ -145,6 +148,7 @@ class AttackFactory(BaseFactory):
                     distributed_attack_manager=distributed_attack_manager,
                     device=device,
                     attack_name=attack_name or attack_type,
+                    benign_user_validation_loader=benign_user_validation_loader, 
                     **attack_args
                 )
         
@@ -166,6 +170,7 @@ class AttackFactory(BaseFactory):
                 distributed_attack_manager=distributed_attack_manager,
                 device=device,
                 attack_name=attack_name or class_name,
+                benign_user_validation_loader=benign_user_validation_loader, 
                 **attack_args
             )
         except Exception as e:
@@ -178,7 +183,7 @@ class DefenseFactory(BaseFactory):
     """
     
     @staticmethod
-    def create_defense(config: Dict[str, Any], device: str = None) -> DefenseInterface:
+    def create_defense(config: Dict[str, Any], device: Optional[str] = None) -> DefenseInterface: # Added Optional for device
         """
         Creates a defense instance based on configuration.
         

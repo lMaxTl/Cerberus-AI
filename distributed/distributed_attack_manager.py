@@ -14,7 +14,6 @@ import torch
 from distributed.interfaces.coordination_interface import CoordinationInterface
 from distributed.round_robin import RoundRobinCoordinator
 from models.base_model import BaseModel
-from core.factory import BaseFactory
 from core.registry import coordination_registry
 
 logger = logging.getLogger(__name__)
@@ -90,6 +89,7 @@ class DistributedAttackManager:
             coordinator_class = RoundRobinCoordinator
         
         return coordinator_class(num_clients=num_clients)
+    
     def query(self, target_model: BaseModel, inputs: Any) -> Any:
         """
         Performs queries to the target model, using a different client for each input.
