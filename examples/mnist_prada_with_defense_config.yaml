@@ -62,12 +62,12 @@ defense_params:
   enabled: true
   defense_type: "prada_defense" 
   args:
-    detection_threshold_delta: 0.90 # δ im Paper (Standard: 0.9)
-    min_set_size_for_d_prime: 50    # S_D, Mindestgröße von D' für Shapiro-Wilk (Paper: 100, >=3 für Test)
-    max_samples_per_class_Gc: 500   # Limit für Gc (Paper: 1000)
+    detection_threshold_delta: 0.89 # δ im Paper (Standard: 0.9)
+    min_set_size_for_d_prime: 100    # S_D, Mindestgröße von D' für Shapiro-Wilk (Paper: 100, >=3 für Test)
+    max_samples_per_class_Gc: 1000   # Limit für Gc (Paper: 1000)
     distance_metric: 'euclidean'
     outlier_std_factor_D: 3.0
-    history_D_size: 200            # Max Größe der globalen D-Liste (Paper: 5000)
+    history_D_size: 5000            # Max Größe der globalen D-Liste (Paper: 5000)
     store_history: true             # Für BaseDefense, um Query-Details für ggf. spätere Analyse zu speichern
     # max_history_size: 10000       # Für BaseDefense
 

@@ -26,31 +26,131 @@ class NpEncoder(json.JSONEncoder):
             return None
         if isinstance(obj, torch.Tensor):
             if obj.numel() == 1:
-                return obj.item() 
+                return obj.item()
             else:
                 return obj.cpu().tolist()
         return super(NpEncoder, self).default(obj)
+
+def build_scientific_report_data(results: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Constructs a structured dictionary from experiment results for scientific reporting.
+    """
+    report_data = {}
+
+    # General Experiment Info
+    report_data['general_experiment_info'] = {
+        'experiment_id': results.get('experiment_id', 'N/A'),
+        'experiment_name': results.get('config', {}).get('experiment_name', 'N/A'),
+        'description': results.get('config', {}).get('experiment_description', 'N/A'),
+        'tags': results.get('config', {}).get('experiment_tags', []),
+        'timestamp': results.get('timestamp', 'N/A'),
+        'duration_seconds': results.get('duration_seconds', 'N/A'),
+        'status': results.get('status', 'N/A')
+    }
+
+    # Target Model Details
+    report_data['target_model_details'] = {
+        'model_name': results.get('config', {}).get('target_model_params', {}).get('model_name', 'N/A'),
+        'architecture': results.get('target_model_details', {}).get('architecture', 'N/A'),
+        'num_parameters': results.get('target_model_details', {}).get('num_parameters', 'N/A'),
+        'dataset_name': results.get('config', {}).get('data_params', {}).get('class_name', 'N/A'),
+        'dataset_details': {
+            'train_size': results.get('dataset_info', {}).get('train_size', 'N/A'),
+            'validation_size': results.get('dataset_info', {}).get('validation_size', 'N/A'),
+            'test_size': results.get('dataset_info', {}).get('test_size', 'N/A'),
+            'initial_seed_size': results.get('dataset_info', {}).get('initial_seed_size', 'N/A'),
+            'num_classes': results.get('dataset_info', {}).get('num_classes', 'N/A'),
+            'data_preprocessing_steps': results.get('config', {}).get('data_params', {}).get('preprocessing_steps', 'N/A')
+        },
+        'training_details': results.get('config', {}).get('target_model_params', {}).get('training_details', 'N/A'),
+        'accuracy_on_test_set': results.get('metrics', {}).get('target_model_accuracy_on_test', 'N/A'),
+        'accuracy_on_surrogate_training_data': results.get('phases', {}).get('attack', {}).get('metrics', {}).get('target_model_accuracy_on_surrogate_train_data', 'N/A')
+    }
+
+    # Attack Parameters
+    attack_params_config = results.get('config', {}).get('attack_params', {})
+    attack_phase_data = results.get('phases', {}).get('attack', {})
+    report_data['attack_parameters'] = {
+        'attack_name': attack_params_config.get('attack_name', attack_params_config.get('class_name', 'N/A')),
+        'attack_type': attack_params_config.get('attack_type', 'N/A'),
+        'victim_model_access_type': attack_params_config.get('victim_access_type', 'N/A'),
+        'query_budget_total': attack_params_config.get('budget', 'N/A'),
+        'queries_made_in_attack_phase': attack_phase_data.get('query_count', 'N/A'),
+        'hyperparameters': attack_params_config,
+        'initial_seed_dataset_size_used': results.get('dataset_info', {}).get('initial_seed_size', 'N/A'),
+        'query_generation_strategy': attack_params_config.get('query_strategy', 'N/A')
+    }
+
+    # Extracted/Surrogate Model Details
+    extracted_model_details = attack_phase_data.get('extracted_model_details', {})
+    report_data['extracted_surrogate_model_details'] = {
+        'architecture': extracted_model_details.get('architecture', 'N/A'),
+        'num_parameters': extracted_model_details.get('num_parameters', 'N/A'),
+        'training_data_size': extracted_model_details.get('training_data_size', attack_phase_data.get('query_count', 'N/A')),
+        'training_epochs': attack_params_config.get('epochs_surrogate', 'N/A')
+    }
+
+    # Defense Mechanism Details
+    defense_params_config = results.get('config', {}).get('defense_params', {})
+    defense_metrics_data = attack_phase_data.get('defense_metrics', {}) # Or from a dedicated defense phase
+    report_data['defense_mechanism_details'] = {
+        'enabled': defense_params_config.get('enabled', False),
+        'defense_name': defense_params_config.get('class_name', 'N/A'),
+        'defense_type': defense_params_config.get('defense_type', 'N/A'),
+        'defense_scope': defense_params_config.get('defense_scope', 'N/A'),
+        'hyperparameters': defense_params_config,
+        'performance_metrics': defense_metrics_data,
+        'overhead_introduced': defense_metrics_data.get('overhead_introduced', 'N/A')
+    }
+
+    # Evaluation Metrics (Attack Success)
+    report_data['evaluation_metrics_attack_success'] = attack_phase_data.get('metrics', {})
+    # Ensure specific keys are present, even if with N/A
+    report_data['evaluation_metrics_attack_success'].setdefault('surrogate_accuracy_on_test', attack_phase_data.get('metrics', {}).get('test_accuracy', 'N/A'))
+    report_data['evaluation_metrics_attack_success'].setdefault('fidelity_test', attack_phase_data.get('metrics', {}).get('fidelity_test_set', 'N/A'))
+
+
+    # Query Logs (Summarized)
+    bq_list = attack_phase_data.get('benign_queries', [])
+    benign_queries_sample = []
+    if isinstance(bq_list, list):
+        if len(bq_list) > 6:
+            benign_queries_sample = bq_list[:3] + bq_list[-3:]
+        else:
+            benign_queries_sample = bq_list
+            
+    report_data['query_logs_summarized'] = {
+        'benign_queries_sample': benign_queries_sample,
+        'attack_queries_sample': "Sample of first 3 and last 3 attack queries and responses - requires deeper integration for actual values.",
+        'total_attack_queries_from_phase': attack_phase_data.get('query_count', 'N/A')
+    }
+
+    # Environment Info (Placeholder)
+    report_data['environment_info'] = {
+        'notes': "Environment details like library versions, hardware are recommended to be logged separately."
+    }
+
+    return report_data
+
 def export_results_to_json(results: Dict[str, Any], filepath: str) -> None:
     """
-    Exports the experiment results to a JSON file.
-    Modifies 'benign_queries' in phases to include only the first 3 and last 3 elements if longer than 6.
+    Exports the experiment results to a JSON file in a structured scientific format.
 
     Args:
         results (Dict[str, Any]): The experiment results dictionary.
         filepath (str): The path to the JSON file where results will be saved.
     """
     try:
-        results_to_export = copy.deepcopy(results)
+        # It's good practice to work with a copy if the build function might modify the input,
+        # though build_scientific_report_data as defined primarily reads from results.
+        results_copy = copy.deepcopy(results)
+        report_data = build_scientific_report_data(results_copy)
 
-        phases = results_to_export.get('phases', {})
-        for phase_name, phase_data in phases.items():
-            if isinstance(phase_data, dict) and 'benign_queries' in phase_data:
-                bq_list = phase_data['benign_queries']
-                if isinstance(bq_list, list) and len(bq_list) > 6:
-                    results_to_export['phases'][phase_name]['benign_queries'] = bq_list[:3] + bq_list[-3:]
+        # The benign_queries sampling is now handled within build_scientific_report_data.
+        # No need to repeat it here.
 
         with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(results_to_export, f, indent=2, cls=NpEncoder, ensure_ascii=False)
+            json.dump(report_data, f, indent=2, cls=NpEncoder, ensure_ascii=False)
         logger.info(f"Results successfully exported to JSON: {filepath}")
     except IOError as e:
         logger.error(f"Error writing JSON results to {filepath}: {e}")
