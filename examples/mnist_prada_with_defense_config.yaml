@@ -41,61 +41,56 @@ attack_params:
   args:
     num_duplication_rounds: 3
     expansion_factor: 4
-    epsilon_mifgsm: 0.03137254901     # 8/255
-    num_iter_mifgsm: 10
-    alpha_mifgsm: 0.00784313725      # 2/255
+    epsilon_mifgsm: 0.3
+    num_iter_mifgsm: 60
+    alpha_mifgsm: 0.0125
     mifgsm_decay: 1.0
-    hyperparam_search_budget: 15   # Reduziert für Tests
-    cv_folds: 2                    # Reduziert für Tests
+    hyperparam_search_budget: 20
+    cv_folds: 2                    
     data_range: [-0.424, 2.8215]  
-    query_budget: 10000            # Budget für den Angriff
-    store_query_history: true      # Wichtig für AttackVisualizer
+    query_budget: 2500            
+    store_query_history: true      
     # max_query_history: 5000
 
   distributed_attack_manager:
-    num_clients: 1 
+    num_clients: 400 
     # coordination_strategy: "round_robin"
 
 # ------------------- Defense Parameters -------------------
 defense_params:
   enabled: true
-  defense_type: "prada_defense" # Name aus der defense_registry
+  defense_type: "prada_defense" 
   args:
     detection_threshold_delta: 0.90 # δ im Paper (Standard: 0.9)
     min_set_size_for_d_prime: 50    # S_D, Mindestgröße von D' für Shapiro-Wilk (Paper: 100, >=3 für Test)
     max_samples_per_class_Gc: 500   # Limit für Gc (Paper: 1000)
     distance_metric: 'euclidean'
     outlier_std_factor_D: 3.0
-    history_D_size: 2000            # Max Größe der globalen D-Liste (Paper: 5000)
+    history_D_size: 200            # Max Größe der globalen D-Liste (Paper: 5000)
     store_history: true             # Für BaseDefense, um Query-Details für ggf. spätere Analyse zu speichern
     # max_history_size: 10000       # Für BaseDefense
 
 # ------------------- Experiment Phases -------------------
 phases:
-  # Optionale Phase: Eine kurze initiale Benign-Phase, um die Verteidigung "warmlaufen" zu lassen
-  # und initiale D_min Werte von gutartigen Anfragen zu sammeln, bevor der Angriff startet.
   initial_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "InitialBenignTraffic" # Eindeutiger Name für diese Phase
-    num_clients: 1
-    num_fixed_queries: 500 # Anzahl der initialen gutartigen Anfragen
+    name: "InitialBenignTraffic" 
+    num_clients: 3
+    num_fixed_queries: 500 
     coordination_strategy: "round_robin"
 
   attack:
     type: "attack"
     enabled: true
-    evaluate: true # Evaluiere das gestohlene Modell
+    evaluate: true 
 
-  # Optionale Phase: Benign Traffic nach dem Angriff, um zu sehen, ob die Verteidigung
-  # fälschlicherweise weiterhin Alarm schlägt oder sich normalisiert.
   post_attack_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "PostAttackBenignTraffic" # Eindeutiger Name
-    num_clients: 1
-    num_fixed_queries: 500 # Anzahl der gutartigen Anfragen nach dem Angriff
-    # num_queries_ratio_to_attack: 0.2 # Alternativ, relativ zur Anzahl der Angriffs-Queries
+    name: "PostAttackBenignTraffic" 
+    num_clients: 4
+    num_fixed_queries: 500 
 
 # ------------------- Visualization Parameters -------------------
 visualization:
@@ -104,7 +99,7 @@ visualization:
     type: "attack_visualizer"
     args:
       max_plot_queries_umap: 200
-      max_plot_benign_queries_umap: 200 # Max benigne Queries im UMAP-Plot (aus der BenignPhase)
+      max_plot_benign_queries_umap: 200
       umap_gif_frame_interval: 150
       max_plot_queries_animation: 100 
       max_plot_benign_queries_gif: 100

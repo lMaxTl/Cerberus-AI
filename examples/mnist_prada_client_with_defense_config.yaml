@@ -53,7 +53,7 @@ attack_params:
     # max_query_history: 5000
 
   distributed_attack_manager:
-    num_clients: 40
+    num_clients: 400
     # coordination_strategy: "round_robin"
 
 # ------------------- Defense Parameters -------------------
