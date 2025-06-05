@@ -128,7 +128,7 @@ class PradaDetectionVisualizer(DetectionVisualizer):
             
             filename = f'{defense_instance.defense_name.replace(" ", "_").lower()}_dmin_phase_distributions.png'
 
-            return self.plot_l2_distance_distributions(
+            return self.plot_l2_prada_distance_distributions(
                 data_groups=final_plot_groups,
                 plot_title=plot_title_to_use,
                 filename=filename,

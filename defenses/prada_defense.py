@@ -104,23 +104,25 @@ class PradaDefense(BaseDefense):
             logger.error(f"Unexpected error calculating d_min for class {predicted_class}: {e}", exc_info=True)
             return None
 
-    def _detect_attack(self, input_data: torch.Tensor, predicted_class: int, features: Optional[Dict[str, Any]]) -> bool:
+    def _detect_attack(self, 
+                       input_data: torch.Tensor, 
+                       predicted_class: int, 
+                       features: Optional[Dict[str, Any]]) -> float:
         """
-        Implements the core PRADA detection logic for a single query.
-        Updates the internal detection state and returns if this query triggers a detection state change.
+        Implements the core Prada detection logic.
+        Updates global state based on the input query and predicted class,
+        and performs the Shapiro-Wilk test on the filtered d_min values.
 
         Args:
-            input_data: The input tensor for the query (auf dem Device der Defense).
-            predicted_class: The integer class label predicted by the target model.
-            features: Optional pre-extracted features.
-
+            input_data: The input data tensor for the query.
+            predicted_class: The predicted class index for the input data.
+            features: Optional features dictionary (not used in this implementation).
         Returns:
-            bool: True if an attack is considered detected *after* processing this query, False otherwise.
+            float: The current attack detection state (1.0 for detected, 0.0 for benign).
         """
         c = predicted_class
         x_query_flat_cpu = input_data.detach().cpu().numpy().flatten()
 
-        # --- PRADA Algorithm 3 Logic (Lines 5-19 in Paper) ---
         if not self.global_Gc[c]: 
             self.global_Gc[c].append(x_query_flat_cpu)
             self._samples_in_Gc[c] += 1
@@ -130,85 +132,72 @@ class PradaDefense(BaseDefense):
             dmin_val = self._calculate_dmin(x_query_flat_cpu, c)
 
             if dmin_val is not None:
-                # Add dmin > 0 to global_D (corresponds to Line 13)
-                if dmin_val > 1e-9: # Threshold to avoid numerical zero issues
+                if dmin_val > 1e-9:
                     self.global_D.append(dmin_val)
 
-                # Logic for Tc and Gc Update (Lines 14-18)
                 if dmin_val > self.global_Tc[c]:
-                    # Add x to Gc (Line 15), manage max_samples_per_class_Gc
                     if self.max_samples_per_class_Gc is not None:
                         if self._samples_in_Gc[c] >= self.max_samples_per_class_Gc:
-                            self.global_Gc[c].pop(0) # Evict oldest (FIFO)
+                            self.global_Gc[c].pop(0) 
                         else:
                             self._samples_in_Gc[c] += 1
-                    else: # No limit, still count
+                    else: 
                         self._samples_in_Gc[c] += 1
                     self.global_Gc[c].append(x_query_flat_cpu)
+                    self.global_DGc[c].append(dmin_val)
 
-                    self.global_DGc[c].append(dmin_val) # Add dmin to DGc (Line 16)
-
-                    # Update Tc (Line 17)
-                    if len(self.global_DGc[c]) >= 2: # Needs at least 2 points for std
+                    if len(self.global_DGc[c]) >= 2:
                         DGc_array_np = np.array(self.global_DGc[c])
                         mean_DGc = np.mean(DGc_array_np)
                         std_DGc = np.std(DGc_array_np)
-                        # Tc = mean(DG_c) - std(DG_c) according to Paper (Formula 2)
-                        # The text says Tc = max(Tc, mean(DG_c) - std(DG_c))
-                        # This prevents Tc from shrinking.
                         new_Tc_candidate = mean_DGc - std_DGc
                         self.global_Tc[c] = max(self.global_Tc.get(c, 0.0), new_Tc_candidate)
-                        self.global_Tc[c] = max(0.0, self.global_Tc[c]) # Ensure Tc >= 0
+                        self.global_Tc[c] = max(0.0, self.global_Tc[c])
 
-        # --- Detection Logic (Lines 20-27) ---
-        # Only executed if attack has not already been permanently detected
-        # (PRADA does not seem to provide a way to reset detection status once it is True)
-        # For a more dynamic defense, one could re-evaluate _current_attack_detection_state here.
-        # But we follow the paper for now: once detected, it stays that way.
+        self.last_shapiro_w = None # Reset before potential test
 
-        # The variable self._current_attack_detection_state is updated here
-        # The return value of this method is then this updated state.
-        # BaseDefense.monitor_query will then update TP/FP/etc. based on this and is_attacker_query.
-
-        # If self._current_attack_detection_state is already True, it remains True.
-        if self._current_attack_detection_state:
-            return True
-
-        if len(self.global_D) >= self.min_set_size_for_d_prime: # Enough samples in D for D'
-            D_array_np = np.array(list(self.global_D)) # Convert deque to numpy array for processing
-
-            # Filter outliers D -> D' (Line 21)
+        if len(self.global_D) >= self.min_set_size_for_d_prime:
+            D_array_np = np.array(list(self.global_D))
             mean_D = np.mean(D_array_np)
             std_D = np.std(D_array_np)
             lower_bound = max(0.0, mean_D - self.outlier_std_factor_D * std_D)
             upper_bound = mean_D + self.outlier_std_factor_D * std_D
-            
             D_prime_np = D_array_np[(D_array_np >= lower_bound) & (D_array_np <= upper_bound)]
 
-            if len(D_prime_np) >= 3: # Shapiro-Wilk needs at least 3 samples
+            # Ensure min_set_size_for_d_prime is respected for Shapiro-Wilk, which needs >= 3 samples
+            # The constructor already adjusts min_set_size_for_d_prime to be at least 3.
+            if len(D_prime_np) >= self.min_set_size_for_d_prime:
                 try:
-                    # scipy.stats.shapiro returns (W, p-value)
-                    shapiro_result = shapiro(D_prime_np) 
-                    W_statistic = shapiro_result.statistic # or shapiro_result[0] depending on scipy version
+                    shapiro_result = shapiro(D_prime_np)
+                    W_statistic = shapiro_result.statistic
                     self.last_shapiro_w = W_statistic
 
-                    # Attack detection test (Line 22)
                     if W_statistic < self.detection_threshold_delta:
-                        logger.warning(f"*** {self.defense_name} Attack DETECTED! "
-                                       f"Shapiro-Wilk W={W_statistic:.4f} < δ={self.detection_threshold_delta} "
-                                       f"(based on {len(D_prime_np)} D' samples from {len(self.global_D)} D samples) ***")
+                        if not self._current_attack_detection_state: # Log only if state changes to detected
+                            logger.warning(f"*** {self.defense_name} Global Attack DETECTED! "
+                                        f"Shapiro-Wilk W={W_statistic:.4f} < δ={self.detection_threshold_delta} "
+                                        f"(based on {len(D_prime_np)} D' samples from {len(self.global_D)} D samples) ***")
                         self._current_attack_detection_state = True
-                    else: # If W >= delta, it is (still) not an attack according to PRADA
-                        self._current_attack_detection_state = False 
-                        logger.debug(f"PRADA: Shapiro-Wilk W={W_statistic:.4f} >= δ={self.detection_threshold_delta}. No attack detected yet.")
-                        #pass
-
+                    else: 
+                        if self._current_attack_detection_state: # Log only if state changes to benign
+                            logger.info(f"*** {self.defense_name} Global Attack NO LONGER detected. "
+                                        f"Shapiro-Wilk W={W_statistic:.4f} >= δ={self.detection_threshold_delta} "
+                                        f"(based on {len(D_prime_np)} D' samples) ***")
+                        self._current_attack_detection_state = False
+                except ValueError as ve_shapiro: # e.g. if all values in D_prime_np are identical
+                    logger.warning(f"{self.defense_name}: Shapiro-Wilk test failed (D' size: {len(D_prime_np)}): {ve_shapiro}. "
+                                f"First few D' values: {D_prime_np[:5]}. Global detection state remains {self._current_attack_detection_state}.")
+                    # self._current_attack_detection_state remains unchanged
                 except Exception as e_shapiro:
-                    logger.error(f"Error during Shapiro-Wilk test: {e_shapiro}", exc_info=True)
-                    self.last_shapiro_w = None
+                    logger.error(f"{self.defense_name}: Error during Shapiro-Wilk test: {e_shapiro}. Global detection state remains {self._current_attack_detection_state}.", exc_info=True)
+                    # self._current_attack_detection_state remains unchanged
             else:
-                logger.debug(f"Skipping Shapiro-Wilk test: Only {len(D_prime_np)} samples in D' after filtering (need >=3). Total D samples: {len(self.global_D)}.")
-                self.last_shapiro_w = None
+                logger.debug(f"{self.defense_name}: Skipping Shapiro-Wilk test. Only {len(D_prime_np)} samples in D' "
+                            f"after filtering (need >={self.min_set_size_for_d_prime}). Total D samples: {len(self.global_D)}. "
+                            f"Global detection state remains {self._current_attack_detection_state}.")
+        else:
+            logger.debug(f"{self.defense_name}: Skipping Shapiro-Wilk test. Not enough samples in global_D (need >={self.min_set_size_for_d_prime}). "
+                        f"Total D samples: {len(self.global_D)}. Global detection state remains {self._current_attack_detection_state}.")
         
         return float(self._current_attack_detection_state)
 
