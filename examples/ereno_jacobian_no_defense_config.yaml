@@ -1,0 +1,97 @@
+experiment_name: "ERENO_Jacobian_NoDefense"
+device: "cuda" 
+
+# ------------------- Target Model Parameters -------------------
+target_model_params:
+  model_name: "ereno_model"
+  args:
+    input_dim: 103
+    num_classes: 8             
+    hidden_dims: [128, 64, 32] # Example hidden layer structure for the MLP
+    dropout_rate: 0.3         
+  train_new: true    
+  training_epochs: 3          
+  model_filename: "target_ereno_mlp.pth"
+  verbose: 1 
+
+# ------------------- Data Parameters -------------------
+data_params:
+  dataset_type: "ereno_dataset" 
+  args:
+    data_path: "./data/ereno/"     # Path where ERENO ARFF files are located
+    train_filename: "train.arff"  # Name of the training ARFF file
+    test_filename: "test.arff"    # Name of the testing ARFF file
+    val_split_ratio: 0.2          # Fraction of training data for validation
+  batch_size: 64
+  initial_seed_size: 880
+
+# ------------------- Attack Parameters -------------------
+attack_params:
+  attack_type: "jacobian_based_attack" 
+  attack_name: "JacobianAttackOnERENO" 
+  
+  substitute_model_params: 
+    model_name: "ereno_model" 
+    module: "models.ereno_model" 
+    class_name: "ERENOModel"
+    args:
+      input_dim: 103  
+      num_classes: 8      
+      hidden_dims: [128, 64, 32]  
+      dropout_rate: 0.3
+
+  args: 
+    fgsm_epsilon: 0.05         
+    epochs_substitute: 20     
+    lr_substitute: 0.001      
+    store_query_history: true
+    # max_query_history: 10000 # Uncomment and adjust if needed
+
+  # Optional: Configuration for distributed attack (set num_clients: 1 for non-distributed)
+  distributed_attack_manager:
+    num_clients: 1
+  #  coordination_strategy: "round_robin" # Default if not specified
+
+# ------------------- Defense Parameters -------------------
+defense_params:
+  enabled: false 
+  # defense_type: "some_defense_type"
+  # args:
+  #   parameter1: value1
+
+# ------------------- Experiment Phases -------------------
+phases:
+  attack:
+    type: "attack" 
+    enabled: true
+    evaluate: true
+
+  # Example for a benign simulation phase (optional)
+  #benign_traffic:
+  #  type: "benign_simulation"
+  #  enabled: true
+  #  num_clients: 1 # Can be > 1 for distributed benign simulation
+  #  num_fixed_queries: 1000 # Or num_queries_ratio_to_attack: 0.5
+  #  coordination_strategy: "round_robin"
+
+# ------------------- Visualization Parameters -------------------
+visualization:
+  enabled: true 
+  attack_visualizer:
+    type: "attack_visualizer" 
+    args:
+      max_plot_queries_umap: 50000
+      max_plot_benign_queries_umap: 50000
+      umap_gif_frame_interval: 100
+      max_plot_queries_gif: 20000
+      max_plot_benign_queries_gif: 20000
+  model_comparison_visualizer:
+    type: "model_comparison_visualizer"
+    args: {}
+      # e.g. figsize: [12, 10]
+  # defense_visualizer: # Configure here if a defense was active
+  #   type: "detection_visualizer"
+  #   args: {}
+
+# ------------------- Export Parameters -------------------
+export_formats: ["json", "csv", "markdown"] 

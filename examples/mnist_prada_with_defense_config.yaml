@@ -15,8 +15,9 @@ target_model_params:
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset"
-  data_path: "./data"
+  
   args:
+    data_path: "./data"
     validation_split: 0.1
     download: true
     normalize: true
@@ -62,7 +63,7 @@ defense_params:
   enabled: true
   defense_type: "prada_defense" 
   args:
-    detection_threshold_delta: 0.89 # δ im Paper (Standard: 0.9)
+    detection_threshold_delta: 0.80 # δ im Paper (Standard: 0.9)
     min_set_size_for_d_prime: 100    # S_D, Mindestgröße von D' für Shapiro-Wilk (Paper: 100, >=3 für Test)
     max_samples_per_class_Gc: 1000   # Limit für Gc (Paper: 1000)
     distance_metric: 'euclidean'

@@ -16,8 +16,8 @@ target_model_params:
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset" # Name aus der Dataset-Registry
-  data_path: "./data"            # Pfad, wo MNIST Daten liegen oder hingeladen werden
   args:
+    data_path: "./data"            # Pfad, wo MNIST Daten liegen oder hingeladen werden
     validation_split: 0.1
     download: true             # true: MNIST herunterladen, falls nicht vorhanden
     normalize: true

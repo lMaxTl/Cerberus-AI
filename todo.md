@@ -1,5 +1,4 @@
-[] Experiments to break PRADA Defense
-
+[] Neue Vision Modelle programmieren + andere datasets
 
 [] FDINet Implementierung überprüfen
 
