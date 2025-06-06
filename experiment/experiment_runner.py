@@ -390,13 +390,15 @@ class ExperimentRunner:
                 model_config, 
                 device=str(self.device)
             )
+
+            existing_model_path = model_config.get('existing_model_path')
             
             target_model_path = os.path.join(
-                self.models_dir, 
-                model_config.get('model_filename', 'target_model.pth')
+                self.models_dir,
+                model_config.get('model_name', 'target_model.pth')
             )
             
-            if model_config.get('train_new', False) or not os.path.exists(target_model_path):
+            if model_config.get('train_new', False) or not os.path.exists(existing_model_path):
                 logger.info(f"Training new target model. Saving to {target_model_path}")
                 self.target_model.train(
                     self.train_loader,

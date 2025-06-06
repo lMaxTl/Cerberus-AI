@@ -11,7 +11,8 @@ target_model_params:
     dropout_rate: 0.3         
   train_new: false    
   training_epochs: 3          
-  model_filename: "./data/ereno/target_ereno_mlp.pth"
+  model_filename: "target_ereno_mlp.pth"
+  existing_model_path: "./data/ereno/target_ereno_mlp.pth"
   verbose: 1 
 
 # ------------------- Data Parameters -------------------
