@@ -104,9 +104,14 @@ def targeted_mifgsm_attack(
             logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, abs_mean): {torch.mean(torch.abs(grad[0]))}")
             logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, first 3 flat): {grad[0].flatten()[:3]}")
 
-
         # Normalize gradients
-        grad_norm_factor = torch.mean(torch.abs(grad), dim=(1, 2, 3), keepdim=True) + 1e-12
+        if grad.ndim == 4:
+            grad_norm_factor = torch.mean(torch.abs(grad), dim=(1, 2, 3), keepdim=True) + 1e-12
+        elif grad.ndim == 2:
+            grad_norm_factor = torch.mean(torch.abs(grad), dim=1, keepdim=True) + 1e-12
+        else:
+            raise ValueError(f"Unsupported gradient dimension: {grad.ndim}")
+
         if do_detailed_logging_this_iteration:
             logger.debug(f"MIFGSM_DETAIL (iter {_}): grad_norm_factor (sample 0): {grad_norm_factor[0].item()}")
         normalized_current_grad = grad / grad_norm_factor

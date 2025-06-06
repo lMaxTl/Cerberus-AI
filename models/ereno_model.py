@@ -118,6 +118,7 @@ class ERENOModel(BaseModel):
         super().__init__(model=mlp_model, device=device, **kwargs)
         
         self.input_dim = input_dim
+        self.input_shape = (input_dim,) 
         self.num_classes = num_classes
         self.hidden_dims = hidden_dims
         self.dropout_rate = dropout_rate
@@ -288,7 +289,7 @@ class ERENOModel(BaseModel):
             "model_name": "ERENO_MLP",
             "model_type": "Classification",
             "architecture": "SimpleMLP",
-            "input_dim": self.input_dim,
+            "input_shape": self.input_shape,  
             "hidden_dims": self.hidden_dims,
             "dropout_rate": self.dropout_rate,
             "output_classes": self.num_classes,
