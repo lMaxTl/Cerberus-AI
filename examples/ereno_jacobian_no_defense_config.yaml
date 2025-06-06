@@ -9,9 +9,9 @@ target_model_params:
     num_classes: 8             
     hidden_dims: [128, 64, 32] # Example hidden layer structure for the MLP
     dropout_rate: 0.3         
-  train_new: true    
+  train_new: false    
   training_epochs: 3          
-  model_filename: "target_ereno_mlp.pth"
+  model_filename: "./data/ereno/target_ereno_mlp.pth"
   verbose: 1 
 
 # ------------------- Data Parameters -------------------
