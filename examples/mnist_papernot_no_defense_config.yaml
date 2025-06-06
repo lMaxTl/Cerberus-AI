@@ -19,8 +19,8 @@ data_params:
   dataset_type: "mnist_dataset"
   module: "data.mnist_dataset" # Für Validator & Fallback
   class_name: "MNISTDataset"  # Für Validator & Fallback
-  data_path: "./data"
   args:
+    data_path: "./data"
     validation_split: 0.1
     download: true
     normalize: true

@@ -15,8 +15,9 @@ target_model_params:
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset"
-  data_path: "./data"
+  
   args:
+    data_path: "./data"
     validation_split: 0.1
     download: true
     normalize: true # Wichtig, wenn epsilon_fgsm auf kleinen Werten basiert

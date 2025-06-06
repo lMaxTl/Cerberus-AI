@@ -23,6 +23,7 @@ Pipfile.lock
 Pipfile
 .DS_Store
 /data/MNIST
+/data/ereno
 /output/
 .vscode/
 venv/

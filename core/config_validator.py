@@ -144,7 +144,7 @@ class ConfigValidator:
             Schema dictionary for defense configuration
         """
         return {
-            'defense_type': {'type': str, 'required': True},
+            'defense_type': {'type': str, 'required': False},
             'module': {'type': str, 'required': False},
             'class_name': {'type': str, 'required': False},
             'args': {'type': dict, 'required': False},
@@ -164,7 +164,6 @@ class ConfigValidator:
             'dataset_type': {'type': str, 'required': True},
             'module': {'type': str, 'required': False},
             'class_name': {'type': str, 'required': False},
-            'data_path': {'type': str, 'required': True},
             'args': {'type': dict, 'required': False},
             'batch_size': {'type': int, 'required': True},
             'initial_seed_size': {'type': int, 'required': False}

@@ -19,8 +19,9 @@ data_params:
   dataset_type: "mnist_dataset"
   module: "data.mnist_dataset"
   class_name: "MNISTDataset"
-  data_path: "./data"
+  
   args:
+    data_path: "./data"
     validation_split: 0.1
     download: true
     normalize: true # Wichtig, wenn epsilon_fgsm auf kleinen Werten basiert

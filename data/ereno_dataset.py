@@ -46,9 +46,7 @@ class ERENODataset(BaseDataset):
             test_filename: Name of the testing ARFF file
             val_split_ratio: Fraction of the training data to use for validation
             **kwargs: Additional keyword arguments
-        """
-        super().__init__(**kwargs)
-        
+        """        
         self.data_path = data_path
         self.train_filepath = os.path.join(data_path, train_filename)
         self.test_filepath = os.path.join(data_path, test_filename)
@@ -69,8 +67,8 @@ class ERENODataset(BaseDataset):
         self._class_labels: Optional[List[str]] = None
         self._processed_feature_names: Optional[List[str]] = None
         
-        # Load datasets during initialization
-        self._load_and_preprocess_data()
+        super().__init__(data_path=data_path, validation_split=val_split_ratio, **kwargs)
+
     
     def _load_arff(self, filepath: str) -> pd.DataFrame:
         """
@@ -129,7 +127,7 @@ class ERENODataset(BaseDataset):
             logger.error(f"Error loading or parsing ARFF file {filepath}: {e}")
             raise
     
-    def _load_and_preprocess_data(self):
+    def _prepare_datasets(self):
         """
         Load, preprocess, and split the ERENO dataset.
         """
@@ -309,64 +307,6 @@ class ERENODataset(BaseDataset):
         )
         
         return validation_loader
-    
-    def get_sample(self, index: int, train: bool = True):
-        """
-        Return a single preprocessed sample from the ERENO dataset.
-        
-        Args:
-            index: Index of the sample
-            train: True for train dataset, False for test dataset
-            
-        Returns:
-            Tuple of (sample_tensor, label_tensor)
-        """
-        dataset = self.train_dataset if train else self.test_dataset
-        if dataset is None:
-            raise RuntimeError("Dataset not loaded. Call load_data() first.")
-        
-        if index < 0 or index >= len(dataset):
-            raise IndexError(f"Index {index} is out of range for the "
-                           f"{'train' if train else 'test'}-dataset (size {len(dataset)}).")
-        
-        # TensorDataset returns tuple of tensors directly
-        return dataset[index]
-    
-    @property
-    def train_dataset(self) -> Optional[Dataset]:
-        """
-        Return the preprocessed ERENO train dataset.
-        
-        Returns:
-            Train dataset
-        """
-        if self._train_dataset is None:
-            self._load_and_preprocess_data()
-        return self._train_dataset
-    
-    @property
-    def validation_dataset(self) -> Optional[Dataset]:
-        """
-        Return the preprocessed ERENO validation dataset.
-        
-        Returns:
-            Validation dataset
-        """
-        if self._validation_dataset is None:
-            self._load_and_preprocess_data()
-        return self._validation_dataset
-    
-    @property
-    def test_dataset(self) -> Optional[Dataset]:
-        """
-        Return the preprocessed ERENO test dataset.
-        
-        Returns:
-            Test dataset
-        """
-        if self._test_dataset is None:
-            self._load_and_preprocess_data()
-        return self._test_dataset
     
     # Additional helper properties
     @property
