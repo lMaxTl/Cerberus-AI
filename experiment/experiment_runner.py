@@ -408,8 +408,8 @@ class ExperimentRunner:
                 )
                 self.target_model.save(target_model_path)
             else:
-                logger.info(f"Loading existing target model from {target_model_path}")
-                self.target_model.load(target_model_path)
+                logger.info(f"Loading existing target model from {existing_model_path}")
+                self.target_model.load(existing_model_path)
             
             accuracy = self.target_model.evaluate(self.test_loader)
             logger.info(f"Target Model Accuracy on test set: {accuracy:.2f}%")
