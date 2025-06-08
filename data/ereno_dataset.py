@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader, TensorDataset, random_split, Dataset
 from sklearn.preprocessing import StandardScaler, OneHotEncoder, LabelEncoder
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
-from typing import Tuple, Any, Optional, List
+from typing import Dict, Tuple, Any, Optional, List
 
 from data.base_dataset import BaseDataset
 from core.registry import dataset_registry
@@ -440,3 +440,134 @@ class ERENODataset(BaseDataset):
             'feature_names': self.feature_names,
             'class_labels': self.class_labels
         }
+    
+    def get_feature_metadata(num_total_features: int = 103) -> Dict[str, Any]:
+        """
+        Generates feature metadata for the ERENO dataset based on its ARFF structure
+        and assuming a total of 'num_total_features' after One-Hot Encoding.
+
+        Returns:
+            A dictionary containing 'types', 'ohe_groups', and 'editable_mask'.
+        """
+        num_numeric = 58
+        num_total_features = 103
+
+        feature_types = [""] * num_total_features
+        editable_mask_list = [False] * num_total_features 
+
+        _numeric_original_names_for_reference = [
+            'Time', 'isbA', 'isbB', 'isbC', 'ismA', 'ismB', 'ismC', 'vsbA', 'vsbB', 'vsbC', 'vsmA', 'vsmB', 'vsmC',
+            'isbARmsValue', 'isbBRmsValue', 'isbCRmsValue', 'ismARmsValue', 'ismBRmsValue', 'ismCRmsValue',
+            'vsbARmsValue', 'vsbBRmsValue', 'vsbCRmsValue', 'vsmARmsValue', 'vsmBRmsValue', 'vsmCRmsValue',
+            'isbATrapAreaSum', 'isbBTrapAreaSum', 'isbCTrapAreaSum', 'ismATrapAreaSum', 'ismBTrapAreaSum', 'ismCTrapAreaSum',
+            'vsbATrapAreaSum', 'vsbBTrapAreaSum', 'vsbCTrapAreaSum', 'vsmATrapAreaSum', 'vsmBTrapAreaSum', 'vsmCTrapAreaSum',
+            't', 'GooseTimestamp', 'SqNum', 'StNum', 'cbStatus', 'frameLen', 'gooseTimeAllowedtoLive', 'gooseLen',
+            'confRev', 'numDatSetEntries', 'APDUSize', 'stDiff', 'sqDiff', 'gooseLengthDiff', 'cbStatusDiff',
+            'apduSizeDiff', 'frameLengthDiff', 'timestampDiff', 'tDiff', 'timeFromLastChange', 'delay',
+            'ethDst_01:a0:f4:08:2f:77', 'ethDst_FF:FF:FF:FF:FF:11', 'ethDst_FF:FF:FF:FF:FF:22', 'ethDst_FF:FF:FF:FF:FF:33',
+            'ethDst_FF:FF:FF:FF:FF:44', 'ethDst_FF:FF:FF:FF:FF:55', 'ethDst_FF:FF:FF:FF:FF:77', 'ethDst_FF:FF:FF:FF:FF:AA',
+            'ethDst_FF:FF:FF:FF:FF:AB', 'ethDst_FF:FF:FF:FF:FF:BB', 'ethDst_FF:FF:FF:FF:FF:CC', 'ethDst_FF:FF:FF:FF:FF:DD',
+            'ethDst_FF:FF:FF:FF:FF:EE', 'ethDst_FF:FF:FF:FF:FF:FF', 'ethSrc_00:a0:f4:08:2f:77', 'ethSrc_FF:FF:FF:FF:FF:11',
+            'ethSrc_FF:FF:FF:FF:FF:33', 'ethSrc_FF:FF:FF:FF:FF:44', 'ethSrc_FF:FF:FF:FF:FF:55', 'ethSrc_FF:FF:FF:FF:FF:66',
+            'ethSrc_FF:FF:FF:FF:FF:77', 'ethSrc_FF:FF:FF:FF:FF:AA', 'ethSrc_FF:FF:FF:FF:FF:AB', 'ethSrc_FF:FF:FF:FF:FF:BB',
+            'ethSrc_FF:FF:FF:FF:FF:CC', 'ethSrc_FF:FF:FF:FF:FF:DD', 'ethSrc_FF:FF:FF:FF:FF:FF', 'ethType_0x000077b7',
+            'ethType_0x000088b8', 'gooseAppid_0x00003001', 'gooseAppid_0x00003002', 'TPID_0x7101', 'TPID_0x8100',
+            'gocbRef_LD/LLN0$IntLockB', 'gocbRef_LD/LLN0$GO$gcbA', 'datSet_LD/LLN0$IntLockA', 'datSet_AA1C1Q01A1LD0/LLN0$InterlockingC',
+            'goID_InterlockingA', 'goID_InterlockingF', 'test_FALSE', 'test_TRUE', 'ndsCom_FALSE', 'ndsCom_TRUE',
+            'protocol_GOOSE', 'protocol_SV'
+        ]
+
+        non_editable_indices_numeric = [
+            0, # Time
+            37, # t
+            38, # GooseTimestamp
+            48, # stDiff
+            49, # sqDiff
+            50, # gooseLengthDiff
+            51, # cbStatusDiff
+            52, # apduSizeDiff
+            53, # frameLengthDiff
+            54, # timestampDiff
+            55, # tDiff
+            56, # timeFromLastChange
+            57, # delay
+            39, # SqNum
+            40, # StNum
+            45, # confRev
+        ]
+        integer_like_indices_numeric = [
+            39, # SqNum
+            40, # StNum
+            41, # cbStatus
+            45, # confRev
+            46, # numDatSetEntries
+            42, # frameLen
+            43, # gooseTimeAllowedtoLive
+            44, # gooseLen
+            47, # APDUSize
+        ]
+        positive_integer_like_indices_numeric = [
+            42, # frameLen
+            43, # gooseTimeAllowedtoLive
+            44, # gooseLen
+            47, # APDUSize
+            46, # numDatSetEntries
+        ]
+
+        for i in range(num_numeric):
+            if i in positive_integer_like_indices_numeric:
+                feature_types[i] = 'positive_integer'
+            elif i in integer_like_indices_numeric:
+                feature_types[i] = 'integer'
+            else:
+                feature_types[i] = 'continuous'
+            
+            editable_mask_list[i] = not (i in non_editable_indices_numeric)
+
+
+
+        ohe_groups = [
+            list(range(58, 58 + 14)),  # ethDst
+            list(range(72, 72 + 13)),  # ethSrc
+            list(range(85, 85 + 2)),   # ethType
+            list(range(87, 87 + 2)),   # gooseAppid
+            list(range(89, 89 + 2)),   # TPID
+            list(range(91, 91 + 2)),   # gocbRef
+            list(range(93, 93 + 2)),   # datSet 
+            list(range(95, 95 + 2)),   # goID
+            list(range(97, 97 + 2)),   # test
+            list(range(99, 99 + 2)),   # ndsCom
+            list(range(101, 101 + 2))  # protocol
+        ]
+
+        
+        ohe_group_prefixes_for_type = [ 
+            ("ethDst", 14), ("ethSrc", 13), ("ethType", 2), ("gooseAppid", 2),
+            ("TPID", 2), ("gocbRef", 2), ("datSet", 2), ("goID", 2),
+            ("test", 2), ("ndsCom", 2), ("protocol", 2)
+        ]
+
+        current_idx = num_numeric
+        for prefix, num_cols in ohe_group_prefixes_for_type:
+            for _ in range(num_cols):
+                if prefix in ["test", "ndsCom"]:
+                    feature_types[current_idx] = f'binary_ohe_member_{prefix}'
+                else:
+                    feature_types[current_idx] = f'ohe_member_{prefix}'
+                editable_mask_list[current_idx] = True
+                current_idx += 1
+
+        return {
+            "types": feature_types,
+            "ohe_groups": ohe_groups,
+            "editable_mask": torch.tensor(editable_mask_list, dtype=torch.bool)
+        }
+    
+    def is_tabular(self) -> bool:
+        """
+        Check if the dataset is tabular.
+        
+        Returns:
+            True, since ERENO dataset is tabular.
+        """
+        return True

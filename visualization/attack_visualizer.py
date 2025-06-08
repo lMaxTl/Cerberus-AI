@@ -3,23 +3,22 @@ Attack visualizer module.
 
 This module provides visualization tools for model stealing attack processes and results.
 """
-
-import os
 import logging
+import random
+from typing import Dict, List, Optional, Tuple, Any
+
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from typing import Dict, List, Optional, Tuple, Any
 from sklearn.decomposition import PCA
-import matplotlib.animation as animation
-import umap
 from torch.utils.data import DataLoader
+import umap
+import matplotlib.animation as animation
 
 from visualization.interfaces.base_visualizer import BaseVisualizer
 from core.registry import visualizer_registry
 from models.interfaces.model_interface import ModelInterface
 from attacks.interfaces.attack_interface import AttackInterface
-import random
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +121,8 @@ class AttackVisualizer(BaseVisualizer):
 
         if data_name.upper() == 'MNIST':
             return self._plot_mnist_queries(all_individual_queries, stolen_model, original_model, attack_name, filename, **kwargs)
+        elif data_name.upper() == 'ERENO':
+            return self._plot_ereno_queries(all_individual_queries, stolen_model, original_model, attack_name, filename, **kwargs)
         else:
             return self._plot_query_pca(all_individual_queries, attack_name, filename, **kwargs)
         
@@ -231,6 +232,144 @@ class AttackVisualizer(BaseVisualizer):
         plt.tight_layout(rect=[0, 0.03, 1, 0.95])
         
         return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_adversarial_examples.png')
+
+    def _plot_ereno_queries(
+        self,
+        query_samples: List[Dict[str, Any]],
+        stolen_model: ModelInterface,
+        original_model: ModelInterface,
+        attack_name: str,
+        filename: Optional[str] = None,
+        max_features_to_plot: int = 20,
+        **kwargs
+    ) -> str:
+        """
+        Visualize ERENO adversarial examples by showing feature perturbations and predictions.
+
+        Args:
+            query_samples: List of query information dictionaries.
+                           Expected keys: 'original_input', 'adversarial_input'.
+            stolen_model: Stolen model.
+            original_model: Original target model.
+            attack_name: Name of the attack.
+            filename: Name of the output file (without path).
+            max_features_to_plot: Maximum number of features to show in the bar chart.
+            **kwargs: Additional keyword arguments for plotting (e.g., 'num_plot_samples', 'figsize').
+
+        Returns:
+            Path to the saved visualization.
+        """
+        adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
+
+        if not adv_examples:
+            raise ValueError(f"No adversarial examples found for ERENO attack '{attack_name}'.")
+        
+        num_to_plot_requested = kwargs.get('num_plot_samples', 5)
+        num_examples_to_plot = min(num_to_plot_requested, len(adv_examples))
+
+        selected_examples_for_plot = []
+        if num_examples_to_plot > 0:
+            selected_examples_for_plot.append(adv_examples[0])  # First
+
+            if num_examples_to_plot > 1: # Need to add more
+                # Middle samples
+                potential_middle = []
+                if len(adv_examples) > 2: # Actual middle elements exist
+                    potential_middle = adv_examples[1:-1]
+                
+                num_middle_needed = num_examples_to_plot - 2 # If last is also taken
+                if num_middle_needed > 0 and potential_middle:
+                    picked_middle = random.sample(potential_middle, min(num_middle_needed, len(potential_middle)))
+                    selected_examples_for_plot.extend(picked_middle)
+                
+                # Add last, ensuring it's not already added and we have space
+                if len(adv_examples) > 1 and adv_examples[-1] not in selected_examples_for_plot and \
+                   len(selected_examples_for_plot) < num_examples_to_plot:
+                    selected_examples_for_plot.append(adv_examples[-1])
+            
+            # Fill remaining spots if necessary, avoiding duplicates by identity
+            current_indices_in_plot = {id(ex) for ex in selected_examples_for_plot}
+            idx = 0
+            while len(selected_examples_for_plot) < num_examples_to_plot and idx < len(adv_examples):
+                if id(adv_examples[idx]) not in current_indices_in_plot:
+                    selected_examples_for_plot.append(adv_examples[idx])
+                    current_indices_in_plot.add(id(adv_examples[idx]))
+                idx += 1
+        
+        if not selected_examples_for_plot: # Should not happen if adv_examples is not empty
+             raise ValueError(f"No valid examples selected for ERENO attack '{attack_name}'.")
+        
+        fig, axes = plt.subplots(len(selected_examples_for_plot), 1, 
+                                 figsize=kwargs.get('figsize', (12, 5 * len(selected_examples_for_plot))),
+                                 squeeze=False) # Ensure axes is always 2D array
+        axes = axes.flatten() # Make it 1D for easy iteration
+
+        for i, example_info in enumerate(selected_examples_for_plot):
+            ax = axes[i]
+            
+            adversarial_input_tensor = example_info.get('adversarial_input') or example_info.get('adversarial_image')
+            original_input_tensor = example_info.get('original_input') or example_info.get('original_image')
+
+            if adversarial_input_tensor is None:
+                logger.warning(f"Skipping example {i} due to missing adversarial_input.")
+                ax.text(0.5, 0.5, "Adversarial input missing", ha='center', va='center')
+                continue
+
+            adv_sample_np = self.to_numpy(adversarial_input_tensor).flatten()
+            perturbation_np = None
+            feature_labels = [f"F{j}" for j in range(len(adv_sample_np))]
+
+            if original_input_tensor is not None:
+                orig_sample_np = self.to_numpy(original_input_tensor).flatten()
+                if orig_sample_np.shape == adv_sample_np.shape:
+                    perturbation_np = adv_sample_np - orig_sample_np
+                else:
+                    logger.warning(f"Shape mismatch between original ({orig_sample_np.shape}) and adversarial ({adv_sample_np.shape}) samples. Cannot compute perturbation.")
+            
+            plot_values = adv_sample_np
+            y_label_text = "Adversarial Feature Value"
+
+            if perturbation_np is not None:
+                plot_values = perturbation_np
+                y_label_text = "Perturbation (Adv - Orig)"
+            
+            indices_to_plot = range(len(plot_values))
+            current_feature_labels = feature_labels
+
+            if len(plot_values) > max_features_to_plot:
+                # Select top N features by magnitude of perturbation or value
+                sorted_indices = np.argsort(np.abs(plot_values))[::-1]
+                indices_to_plot = sorted_indices[:max_features_to_plot]
+                plot_values = plot_values[indices_to_plot]
+                current_feature_labels = [feature_labels[j] for j in indices_to_plot]
+            
+            bar_positions = np.arange(len(plot_values))
+            ax.bar(bar_positions, plot_values)
+            ax.set_ylabel(y_label_text)
+            ax.set_xticks(bar_positions)
+            ax.set_xticklabels(current_feature_labels, rotation=45, ha="right")
+            ax.grid(True, linestyle='--', alpha=0.7)
+
+            # Predictions
+            with torch.no_grad():
+                # Ensure input is correctly shaped (batch_size, num_features)
+                adv_input_for_pred = adversarial_input_tensor.view(1, -1).to(stolen_model.device)
+                stolen_pred_class, _ = stolen_model.predict(adv_input_for_pred)
+                original_pred_class, _ = original_model.predict(adv_input_for_pred)
+
+            plot_title = f"Adv. Sample (Index in selection: {i})\n"
+            plot_title += f"Target Model Pred: {original_pred_class}, Stolen Model Pred: {stolen_pred_class}"
+            
+            creation_time_pred = example_info.get('creation_time_prediction')
+            if creation_time_pred is not None:
+                # Assuming creation_time_pred is a class index
+                plot_title += f"\nPred at query time (Stolen): {creation_time_pred}"
+            ax.set_title(plot_title, fontsize=10)
+
+        plt.suptitle(f'ERENO Adversarial Examples from {attack_name}', fontsize=16)
+        plt.tight_layout(rect=[0, 0.03, 1, 0.95]) 
+
+        return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_ereno_adversarial_samples.png')
 
     def _plot_query_pca(
         self, 

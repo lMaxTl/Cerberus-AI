@@ -110,7 +110,8 @@ class AttackFactory(BaseFactory):
         distributed_attack_manager: Optional[Any] = None, 
         device: Optional[str] = None, 
         attack_name: Optional[str] = None, 
-        benign_user_validation_loader: Optional[DataLoader] = None 
+        benign_user_validation_loader: Optional[DataLoader] = None,
+        data_handler: Optional[DatasetInterface] = None
     ) -> AttackInterface:
         """
         Creates an attack instance based on configuration.
@@ -149,6 +150,7 @@ class AttackFactory(BaseFactory):
                     device=device,
                     attack_name=attack_name or attack_type,
                     benign_user_validation_loader=benign_user_validation_loader, 
+                    data_handler=data_handler,
                     **attack_args
                 )
         

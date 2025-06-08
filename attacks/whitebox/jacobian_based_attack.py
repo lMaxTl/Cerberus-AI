@@ -179,19 +179,20 @@ class JacobianBasedAttack(BaseAttack):
                 selected_target_class_idx = random.choice(possible_target_labels)
                 target_label = torch.tensor([selected_target_class_idx], device=self.device, dtype=torch.long)
 
-                # Generate adversarial example using targeted_mifgsm_attack
-                # Assuming self.target_model.model exists and is the nn.Module
+                
+
                 adv_sample = targeted_mifgsm_attack(
                     model=self.target_model.model,
                     loss_fn=self.loss_fn,
                     x=current_sample,
                     target_labels=target_label,
                     eps=self.fgsm_epsilon,
-                    alpha=self.fgsm_epsilon / 10.0, # or a different alpha like 2/255
+                    alpha=self.fgsm_epsilon / 10.0,
                     steps=10,
                     decay=1.0,
                     data_range=data_range,
-                    device=self.device
+                    device=self.device,
+                    feature_metadata=self.feature_metadata
                 )
                 
                 # Get prediction from substitute model for the adversarial example

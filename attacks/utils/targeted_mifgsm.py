@@ -6,8 +6,10 @@ This module provides utility functions for targeted MIFGSM attacks.
 
 import torch
 import torch.nn as nn
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 import logging
+
+from utils.tabular_patching import apply_tabular_corrections
 
 logger = logging.getLogger(__name__)
 def targeted_mifgsm_attack(
@@ -20,7 +22,8 @@ def targeted_mifgsm_attack(
     steps: int = 10,
     decay: float = 1.0,
     data_range: Tuple[float, float] = (-1.0, 1.0),
-    device: Optional[torch.device] = None
+    device: Optional[torch.device] = None,
+    feature_metadata: Optional[Dict[str, Any]] = None,
 ) -> torch.Tensor:
     """
     Performs the Targeted MI-FGSM attack from the paper 'Boosting Adversarial Attacks with Momentum'
@@ -75,17 +78,20 @@ def targeted_mifgsm_attack(
     
     # Get data range bounds
     x_min, x_max = data_range
+
+    is_tabular = feature_metadata is not None
+    editable_mask_tensor: Optional[torch.Tensor] = None
+    if is_tabular and 'editable_mask' in feature_metadata:
+        mask_from_meta = feature_metadata['editable_mask']
+        if isinstance(mask_from_meta, torch.Tensor):
+            editable_mask_tensor = mask_from_meta.to(device).float() 
+            if editable_mask_tensor.shape[0] != x.shape[1]:
+                 raise ValueError("Editable mask shape does not match number of features.")
+        else: 
+            editable_mask_tensor = torch.tensor(mask_from_meta, dtype=torch.float, device=device)
     
     # Perform iterative attack
-    log_this_batch_sample_details = True
     for _ in range(steps):
-        if _ == 0 and log_this_batch_sample_details and x.size(0) > 0:
-            # We'll log details for the first sample in the batch (index 0)
-            # This entire 'if' block is new for logging
-            do_detailed_logging_this_iteration = True
-        else:
-            do_detailed_logging_this_iteration = False
-    
         adv_x.requires_grad = True
         
         # Forward pass
@@ -99,10 +105,8 @@ def targeted_mifgsm_attack(
             cost, adv_x, retain_graph=False, create_graph=False
         )[0]
         
-        if do_detailed_logging_this_iteration:
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, sum): {torch.sum(grad[0])}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, abs_mean): {torch.mean(torch.abs(grad[0]))}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): current_grad (sample 0, first 3 flat): {grad[0].flatten()[:3]}")
+        if is_tabular and editable_mask_tensor is not None:
+            grad = grad * editable_mask_tensor # Apply editability constraint
 
         # Normalize gradients
         if grad.ndim == 4:
@@ -112,41 +116,23 @@ def targeted_mifgsm_attack(
         else:
             raise ValueError(f"Unsupported gradient dimension: {grad.ndim}")
 
-        if do_detailed_logging_this_iteration:
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): grad_norm_factor (sample 0): {grad_norm_factor[0].item()}")
         normalized_current_grad = grad / grad_norm_factor
-        if do_detailed_logging_this_iteration:
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): normalized_current_grad (sample 0, sum): {torch.sum(normalized_current_grad[0])}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): normalized_current_grad (sample 0, first 3 flat): {normalized_current_grad[0].flatten()[:3]}")
-            
-        
+
         # Apply momentum
         momentum = momentum * decay + normalized_current_grad
-        if do_detailed_logging_this_iteration:
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum (sample 0, sum): {torch.sum(momentum[0])}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum (sample 0, first 3 flat): {momentum[0].flatten()[:3]}")
-        
+
         
         # Update adversarial example
-        if do_detailed_logging_this_iteration:
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): alpha: {alpha}")
-            signed_momentum_sample_flat = momentum.sign()[0].flatten()
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum.sign() (sample 0, sum of signs): {torch.sum(signed_momentum_sample_flat)}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): momentum.sign() (sample 0, first 3 flat): {signed_momentum_sample_flat[:3]}")
-            delta_x_sample = -alpha * momentum.sign()[0]
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): delta_x step (sample 0, sum): {torch.sum(delta_x_sample)}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): delta_x step (sample 0, first 3 flat): {delta_x_sample.flatten()[:3]}")
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): adv_x before update (sample 0, first 3 flat): {adv_x.detach()[0].flatten()[:3]}")
         adv_x = adv_x.detach() - alpha * momentum.sign()
-        
+
         # Project back to epsilon ball and valid data range
         delta = torch.clamp(adv_x - x, min=-eps, max=eps)
         adv_x = torch.clamp(x + delta, min=x_min, max=x_max).detach()
+        
+        if is_tabular:
+            adv_x = apply_tabular_corrections(adv_x, feature_metadata, device)
 
-        if do_detailed_logging_this_iteration:
-            logger.debug(f"MIFGSM_DETAIL (iter {_}): adv_x after update & clamp (sample 0, first 3 flat): {adv_x[0].flatten()[:3]}")
-            # Once details for this batch sample are logged for the first iteration, don't log again for this call to targeted_mifgsm_attack
-            log_this_batch_sample_details = False
+        adv_x = adv_x.detach()
     
     # Restore model state
     model.train(original_model_state)
