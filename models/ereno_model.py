@@ -294,7 +294,8 @@ class ERENOModel(BaseModel):
             "dropout_rate": self.dropout_rate,
             "output_classes": self.num_classes,
             "loss_function": "NLLLoss",
-            "device": str(self.device)
+            "device": str(self.device),
+            "data_range": (-10.0, 10.0) 
         }
     
     def is_classifier(self) -> bool:

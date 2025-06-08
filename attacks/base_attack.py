@@ -14,6 +14,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from attacks.interfaces.attack_interface import AttackInterface
+from data.interfaces.data_interface import DatasetInterface
 from simulators.benign_user import BenignUser
 from models.base_model import BaseModel
 from core.resource_manager import ResourceManager
@@ -39,6 +40,7 @@ class BaseAttack(AttackInterface):
         device: str = None,
         benign_query_percentage: float = 0.0,
         benign_user_validation_loader: Optional[DataLoader] = None,
+        data_handler: Optional[DatasetInterface] = None,
         **kwargs
     ):
         """
@@ -67,6 +69,11 @@ class BaseAttack(AttackInterface):
         
         self.resource_manager = ResourceManager(preferred_device=device)
         self.device = self.resource_manager.get_device()
+
+        self.feature_metadata = None
+        if data_handler and hasattr(data_handler, 'get_feature_metadata'):
+            self.feature_metadata = data_handler.get_feature_metadata()
+            
         
         # Ensure device is included in substitute model args
         if 'device' not in self.substitute_model_args:
@@ -317,7 +324,7 @@ class BaseAttack(AttackInterface):
                 query_types = ['attack'] * num_attack_to_send_in_schedule + ['benign'] * num_benign_to_send_in_schedule
                 random.shuffle(query_types)
 
-            logger.debug(
+            logger.info(
                 f"Attack '{self.attack_name}' in 'query_target_distributed': Interleaving. "
                 f"Original attacks: {num_original_attack_queries}, Scheduled benign: {num_benign_to_send_in_schedule}, "
                 f"Scheduled attacks: {num_attack_to_send_in_schedule}, Total schedule: {len(query_types)}"

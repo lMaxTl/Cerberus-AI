@@ -505,6 +505,7 @@ class ExperimentRunner:
                 )
             
             # Create attack instance using AttackFactory
+            is_tabular = self.data_handler and hasattr(self.data_handler, 'is_tabular') and self.data_handler.is_tabular()
             self.attack_instance : AttackInterface = AttackFactory.create_attack(
                 config=attack_params_config, 
                 target_model=model_to_attack,
@@ -514,7 +515,8 @@ class ExperimentRunner:
                 distributed_attack_manager=self.distributed_attack_manager, 
                 device=str(self.device),
                 attack_name=attack_params_config.get('attack_name', 'GenericAttack'),
-                benign_user_validation_loader=benign_loader_for_attack
+                benign_user_validation_loader=benign_loader_for_attack,
+                data_handler=self.data_handler if is_tabular else None
             )
             
             logger.info(f"Attack {self.attack_instance.__class__.__name__} initialized: {self.attack_instance.attack_name}")
