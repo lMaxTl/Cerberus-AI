@@ -441,7 +441,7 @@ class ERENODataset(BaseDataset):
             'class_labels': self.class_labels
         }
     
-    def get_feature_metadata(num_total_features: int = 103) -> Dict[str, Any]:
+    def get_feature_metadata(self, num_total_features: int = 103) -> Dict[str, Any]:
         """
         Generates feature metadata for the ERENO dataset based on its ARFF structure
         and assuming a total of 'num_total_features' after One-Hot Encoding.
@@ -560,7 +560,9 @@ class ERENODataset(BaseDataset):
         return {
             "types": feature_types,
             "ohe_groups": ohe_groups,
-            "editable_mask": torch.tensor(editable_mask_list, dtype=torch.bool)
+            "editable_mask": torch.tensor(editable_mask_list, dtype=torch.bool),
+            "processed_feature_names": self._processed_feature_names,
+            "dataset_name_for_specific_corrections": "ERENO",
         }
     
     def is_tabular(self) -> bool:

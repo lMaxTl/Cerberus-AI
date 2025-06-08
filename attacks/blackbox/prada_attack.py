@@ -300,7 +300,8 @@ class PradaAttack(BaseAttack):
                         steps=self.num_iter_mifgsm, 
                         decay=self.decay_factor_mifgsm,
                         data_range=self.data_range,  
-                        device=self.device                
+                        device=self.device,
+                        feature_metadata=self.feature_metadata                
                     )
 
                     # Get prediction from substitute model for the adversarial example

@@ -9,7 +9,7 @@ import torch.nn as nn
 from typing import Any, Dict, Optional, Tuple
 import logging
 
-from utils.tabular_patching import apply_tabular_corrections
+from utils.tabular_patching import apply_ereno_specific_corrections, apply_tabular_corrections
 
 logger = logging.getLogger(__name__)
 def targeted_mifgsm_attack(
@@ -131,6 +131,9 @@ def targeted_mifgsm_attack(
         
         if is_tabular:
             adv_x = apply_tabular_corrections(adv_x, feature_metadata, device)
+            
+            if feature_metadata.get("dataset_name_for_specific_corrections") == "ERENO":
+                adv_x = apply_ereno_specific_corrections(adv_x, feature_metadata, device) 
 
         adv_x = adv_x.detach()
     
