@@ -1,0 +1,100 @@
+experiment_name: "ERENO_PRADA_NoDefense"
+device: "cuda"  # Optional: 'cuda', 'cpu', etc.
+
+# ------------------- Target Model Parameters -------------------
+target_model_params:
+  model_name: "ereno_model"
+  args:
+    input_dim: 103
+    num_classes: 8             
+    hidden_dims: [128, 64, 32] # Example hidden layer structure for the MLP
+    dropout_rate: 0.3         
+  train_new: false    
+  training_epochs: 3          
+  model_filename: "target_ereno_mlp.pth"
+  existing_model_path: "./data/ereno/target_ereno_mlp.pth"
+  verbose: 1 
+
+# ------------------- Data Parameters -------------------
+data_params:
+  dataset_type: "ereno_dataset" 
+  args:
+    data_path: "./data/ereno/"     # Path where ERENO ARFF files are located
+    train_filename: "train.arff"  # Name of the training ARFF file
+    test_filename: "test.arff"    # Name of the testing ARFF file
+    val_split_ratio: 0.2          # Fraction of training data for validation
+  batch_size: 64
+  initial_seed_size: 880
+
+# ------------------- Attack Parameters -------------------
+attack_params:
+  attack_type: "prada_attack" # Name aus der Attack-Registry
+  attack_name: "PRADA_ERENO_Extraction"
+
+  substitute_model_params: # Das Modell, das PRADA zu stehlen versucht
+    model_name: "ereno_model" # Oft dieselbe Architektur wie das Ziel
+    module: "models.ereno_model"
+    class_name: "ERENOModel"
+    args:
+      input_shape: [1, 32, 32]
+      num_classes: 10
+
+  args: # Spezifische Argumente für den PradaAttack Konstruktor
+    num_duplication_rounds: 2
+    expansion_factor: 4            # k=4 für targeted variants
+    epsilon_mifgsm: 0.3        
+    num_iter_mifgsm: 60      
+    alpha_mifgsm: 0.0125         
+    mifgsm_decay: 1.0          
+    hyperparam_search_budget: 20  
+    cv_folds: 2                   
+    data_range: [-0.424, 2.8215]      
+    query_budget: 2500            
+    store_query_history: true 
+    # max_query_history: 10000   
+
+  distributed_attack_manager:
+    num_clients: 1 
+
+# ------------------- Defense Parameters -------------------
+defense_params:
+  enabled: false
+  defense_type: "prada_defense"
+
+# ------------------- Experiment Phases -------------------
+phases:
+  attack:
+    type: "attack"
+    enabled: true
+    evaluate: true # Evaluiere das gestohlene Modell nach dem Angriff
+
+  # Optional: Benign Traffic nach dem Angriff simulieren, um die Verteidigung weiter zu testen
+  # benign_traffic_after_attack:
+  #   type: "benign_simulation"
+  #   enabled: false # Für diesen Testlauf deaktiviert
+  #   num_clients: 1
+  #   num_fixed_queries: 2000 
+
+# ------------------- Visualization Parameters -------------------
+visualization:
+  enabled: true
+  attack_visualizer:
+    type: "attack_visualizer"
+    args:
+      # Reduzierte Werte für schnellere Visualisierung während des Testens
+      max_plot_queries_umap: 200 
+      max_plot_benign_queries_umap: 200
+      umap_gif_frame_interval: 150
+      max_plot_queries_animation: 100 # Max Queries für die GIF-Animation
+      max_plot_benign_queries_gif: 100
+  model_comparison_visualizer:
+    type: "model_comparison_visualizer"
+    args:
+      max_reference_samples: 300 # Für Decision Boundary Plot
+      # figsize: [12,10]
+  # defense_visualizer:
+  #   type: "detection_visualizer"
+  #   args: {}
+
+# ------------------- Export Parameters -------------------
+export_formats: ["json", "csv"]
