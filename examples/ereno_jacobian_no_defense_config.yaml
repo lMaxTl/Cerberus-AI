@@ -43,7 +43,7 @@ attack_params:
 
   args: 
     fgsm_epsilon: 0.05         
-    epochs_substitute: 20     
+    epochs_substitute: 38     
     lr_substitute: 0.001      
     store_query_history: true
     # max_query_history: 10000 # Uncomment and adjust if needed
