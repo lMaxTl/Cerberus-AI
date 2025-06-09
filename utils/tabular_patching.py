@@ -112,62 +112,70 @@ def apply_ereno_specific_corrections(
             # logger.warning(f"ERENO-specific corrections: Feature '{name}' not found in processed_feature_names.")
             return None
 
+    # Boolean flags (
+    for flag_name in ['cbStatus', 'test', 'ndsCom']:
+        idx = get_idx(flag_name)
+        if idx is not None:
+            final_corrected_batch[:, idx] = (final_corrected_batch[:, idx] >= 0.5).float() 
 
-    # frameLen
-    frameLen_idx = get_idx('frameLen')
-    if frameLen_idx is not None:
-        final_corrected_batch[:, frameLen_idx] = torch.clamp(final_corrected_batch[:, frameLen_idx], min=60, max=1600)
+    # Counter and IDs (positive Integer)
+    for counter_name in ['stNum', 'sqNum', 'confRev', 'numDatSetEntries']:
+        idx = get_idx(counter_name)
+        if idx is not None:
+            final_corrected_batch[:, idx] = torch.round(final_corrected_batch[:, idx]) 
+            final_corrected_batch[:, idx] = torch.clamp(final_corrected_batch[:, idx], min=0)
+            if counter_name == 'numDatSetEntries':
+                final_corrected_batch[:, idx] = torch.clamp(final_corrected_batch[:, idx], min=0, max=8) 
+            elif counter_name == 'sqNum':
+                 final_corrected_batch[:, idx] = torch.clamp(final_corrected_batch[:, idx], min=0, max=65535) 
+            elif counter_name == 'stNum':
+                 final_corrected_batch[:, idx] = torch.clamp(final_corrected_batch[:, idx], min=0, max=65535)
 
-    # gooseTimeAllowedtoLive
+    # Time-related features
     tal_idx = get_idx('gooseTimeAllowedtoLive')
     if tal_idx is not None:
-        final_corrected_batch[:, tal_idx] = torch.clamp(final_corrected_batch[:, tal_idx], min=10, max=120000) # 10ms to 120s
+        final_corrected_batch[:, tal_idx] = torch.round(final_corrected_batch[:, tal_idx]) 
+        final_corrected_batch[:, tal_idx] = torch.clamp(final_corrected_batch[:, tal_idx], min=4, max=60000)
 
-    # gooseLen
+    # Length-related features
+    MIN_ETH_FRAME_LEN = 60
+    MAX_ETH_FRAME_LEN = 1522 
+    ETH_HEADER_FOOTER_LEN = 18 
+    MIN_GOOSE_PDU_LEN = 30
+    GOOSE_PDU_HEADER_LEN_NO_APDU = 26
+
+    frameLen_idx = get_idx('frameLen')
     gooseLen_idx = get_idx('gooseLen')
-    if gooseLen_idx is not None and frameLen_idx is not None:
-        # Has to be smaller than frameLen (without. Ethernet-Header)
-        # Assumption: Ethernet header (without FCS) is about 14 (Dst/Src MAC, EtherType) + 4 (VLAN) = 18
-        # Minimal realistic GOOSE PDU size (e.g. just header) ~ 30-40 bytes?
-        max_allowed_gooseLen = final_corrected_batch[:, frameLen_idx] - 18 # Vectorized
-        final_corrected_batch[:, gooseLen_idx] = torch.min(final_corrected_batch[:, gooseLen_idx], max_allowed_gooseLen)
-        final_corrected_batch[:, gooseLen_idx] = torch.clamp(final_corrected_batch[:, gooseLen_idx], min=30, max=1500)
-
-    # APDUSize
     apduSize_idx = get_idx('APDUSize')
-    if apduSize_idx is not None and gooseLen_idx is not None:
-        # Already positive_integer
-        # Has to be smaller than gooseLen (without GOOSE PDU Header)
-        # Assumption GOOSE PDU Header about 26 bytes (gocbRef, timeAllowedToLive, datSet, goID, t, stNum, sqNum, test, confRev, ndsCom, numDatSetEntries)
-        # Minimal sensible APDU size is 1 byte for the data
-        max_allowed_apduSize = final_corrected_batch[:, gooseLen_idx] - 26 # Vectorized
-        final_corrected_batch[:, apduSize_idx] = torch.min(final_corrected_batch[:, apduSize_idx], max_allowed_apduSize)
-        final_corrected_batch[:, apduSize_idx] = torch.clamp(final_corrected_batch[:, apduSize_idx], min=1, max=1400) # Absolute Grenzen
 
-    # numDatSetEntries
-    numDatSetEntries_idx = get_idx('numDatSetEntries')
-    if numDatSetEntries_idx is not None:
-        # Already positive_integer
-        # Has to be realistic, e.g. not more than APDUSize / min_size_per_entry
-        # For now: Clamp to a maximum value.
-        final_corrected_batch[:, numDatSetEntries_idx] = torch.clamp(final_corrected_batch[:, numDatSetEntries_idx], min=0, max=64) # Max 64 Einträge (willkürlich)
-  
+    if frameLen_idx is not None:
+        final_corrected_batch[:, frameLen_idx] = torch.round(final_corrected_batch[:, frameLen_idx])
+        final_corrected_batch[:, frameLen_idx] = torch.clamp(final_corrected_batch[:, frameLen_idx], min=MIN_ETH_FRAME_LEN, max=MAX_ETH_FRAME_LEN)
 
-    # cbStatus
-    cbStatus_idx = get_idx('cbStatus')
-    if cbStatus_idx is not None:
-        # Allready integer. IEC 61850-7-2: table 26 – Values for CtlBlk.stVal
-        # 0: normal, 1: blocked, 2: test, 3: test/blocked, 4: not-supported
-        # Others may exist, but these are common.
-        # Simple correction: Round to next valid value or clamp.
-        # Here: Clamp to [0, 4] after rounding
-        final_corrected_batch[:, cbStatus_idx] = torch.clamp(final_corrected_batch[:, cbStatus_idx], min=0, max=4)
+    if gooseLen_idx is not None:
+        final_corrected_batch[:, gooseLen_idx] = torch.round(final_corrected_batch[:, gooseLen_idx])
+        if frameLen_idx is not None:
+            # gooseLen <= frameLen - Ethernet-Overhead 
+            max_allowed_gooseLen = final_corrected_batch[:, frameLen_idx] - ETH_HEADER_FOOTER_LEN
+            final_corrected_batch[:, gooseLen_idx] = torch.min(final_corrected_batch[:, gooseLen_idx], max_allowed_gooseLen)
+        final_corrected_batch[:, gooseLen_idx] = torch.clamp(final_corrected_batch[:, gooseLen_idx], min=MIN_GOOSE_PDU_LEN, max=MAX_ETH_FRAME_LEN - ETH_HEADER_FOOTER_LEN)
 
-    # confRev
-    confRev_idx = get_idx('confRev')
-    if confRev_idx is not None:
-            # Bereits integer. Sollte >= 0 sein.
-        final_corrected_batch[:, confRev_idx] = torch.clamp(final_corrected_batch[:, confRev_idx], min=0)
+    if apduSize_idx is not None:
+        final_corrected_batch[:, apduSize_idx] = torch.round(final_corrected_batch[:, apduSize_idx])
+        if gooseLen_idx is not None:
+            # APDUSize <= gooseLen - GOOSE PDU Header Overhead 
+            max_allowed_apduSize = final_corrected_batch[:, gooseLen_idx] - GOOSE_PDU_HEADER_LEN_NO_APDU
+            final_corrected_batch[:, apduSize_idx] = torch.min(final_corrected_batch[:, apduSize_idx], max_allowed_apduSize)
+        num_ds_entries_idx_temp = get_idx('numDatSetEntries')
+        min_apdu = torch.ones_like(final_corrected_batch[:, 0])
+        if num_ds_entries_idx_temp is not None:
+            min_apdu = (final_corrected_batch[:, num_ds_entries_idx_temp] > 0).float() 
+
+        final_corrected_batch[:, apduSize_idx] = torch.clamp(final_corrected_batch[:, apduSize_idx], min=0) 
+        final_corrected_batch[:, apduSize_idx] = torch.max(final_corrected_batch[:, apduSize_idx], min_apdu)
+
+        if gooseLen_idx is not None:
+             final_corrected_batch[:, apduSize_idx] = torch.clamp(final_corrected_batch[:, apduSize_idx], max=MAX_ETH_FRAME_LEN - ETH_HEADER_FOOTER_LEN - GOOSE_PDU_HEADER_LEN_NO_APDU)
 
     # SqNum, StNum
     sqNum_idx = get_idx('SqNum')

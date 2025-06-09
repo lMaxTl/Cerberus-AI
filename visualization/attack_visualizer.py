@@ -6,12 +6,14 @@ This module provides visualization tools for model stealing attack processes and
 import logging
 import random
 from typing import Dict, List, Optional, Tuple, Any
+import re
 
-import matplotlib.pyplot as plt
 import numpy as np
-import torch
+import matplotlib.pyplot as plt
 from sklearn.decomposition import PCA
 from torch.utils.data import DataLoader
+import torch
+from matplotlib.ticker import MaxNLocator
 import umap
 import matplotlib.animation as animation
 
@@ -244,7 +246,7 @@ class AttackVisualizer(BaseVisualizer):
         **kwargs
     ) -> str:
         """
-        Visualize ERENO adversarial examples by showing feature perturbations and predictions.
+        Visualize ERENO adversarial examples by showing feature perturbations or values using radar plots.
 
         Args:
             query_samples: List of query information dictionaries.
@@ -253,12 +255,49 @@ class AttackVisualizer(BaseVisualizer):
             original_model: Original target model.
             attack_name: Name of the attack.
             filename: Name of the output file (without path).
-            max_features_to_plot: Maximum number of features to show in the bar chart.
+            max_features_to_plot: Maximum number of features to show in the radar chart.
             **kwargs: Additional keyword arguments for plotting (e.g., 'num_plot_samples', 'figsize').
 
         Returns:
             Path to the saved visualization.
         """
+        _numeric_original_names_for_reference = [
+            'Time', 'isbA', 'isbB', 'isbC', 'ismA', 'ismB', 'ismC', 'vsbA', 'vsbB', 'vsbC', 'vsmA', 'vsmB', 'vsmC',
+            'isbARmsValue', 'isbBRmsValue', 'isbCRmsValue', 'ismARmsValue', 'ismBRmsValue', 'ismCRmsValue',
+            'vsbARmsValue', 'vsbBRmsValue', 'vsbCRmsValue', 'vsmARmsValue', 'vsmBRmsValue', 'vsmCRmsValue',
+            'isbATrapAreaSum', 'isbBTrapAreaSum', 'isbCTrapAreaSum', 'ismATrapAreaSum', 'ismBTrapAreaSum', 'ismCTrapAreaSum',
+            'vsbATrapAreaSum', 'vsbBTrapAreaSum', 'vsbCTrapAreaSum', 'vsmATrapAreaSum', 'vsmBTrapAreaSum', 'vsmCTrapAreaSum',
+            't', 'GooseTimestamp', 'SqNum', 'StNum', 'cbStatus', 'frameLen', 'gooseTimeAllowedtoLive', 'gooseLen',
+            'confRev', 'numDatSetEntries', 'APDUSize', 'stDiff', 'sqDiff', 'gooseLengthDiff', 'cbStatusDiff',
+            'apduSizeDiff', 'frameLengthDiff', 'timestampDiff', 'tDiff', 'timeFromLastChange', 'delay',
+            'ethDst_01:a0:f4:08:2f:77', 'ethDst_FF:FF:FF:FF:FF:11', 'ethDst_FF:FF:FF:FF:FF:22', 'ethDst_FF:FF:FF:FF:FF:33',
+            'ethDst_FF:FF:FF:FF:FF:44', 'ethDst_FF:FF:FF:FF:FF:55', 'ethDst_FF:FF:FF:FF:FF:77', 'ethDst_FF:FF:FF:FF:FF:AA',
+            'ethDst_FF:FF:FF:FF:FF:AB', 'ethDst_FF:FF:FF:FF:FF:BB', 'ethDst_FF:FF:FF:FF:FF:CC', 'ethDst_FF:FF:FF:FF:FF:DD',
+            'ethDst_FF:FF:FF:FF:FF:EE', 'ethDst_FF:FF:FF:FF:FF:FF', 'ethSrc_00:a0:f4:08:2f:77', 'ethSrc_FF:FF:FF:FF:FF:11',
+            'ethSrc_FF:FF:FF:FF:FF:33', 'ethSrc_FF:FF:FF:FF:FF:44', 'ethSrc_FF:FF:FF:FF:FF:55', 'ethSrc_FF:FF:FF:FF:FF:66',
+            'ethSrc_FF:FF:FF:FF:FF:77', 'ethSrc_FF:FF:FF:FF:FF:AA', 'ethSrc_FF:FF:FF:FF:FF:AB', 'ethSrc_FF:FF:FF:FF:FF:BB',
+            'ethSrc_FF:FF:FF:FF:FF:CC', 'ethSrc_FF:FF:FF:FF:FF:DD', 'ethSrc_FF:FF:FF:FF:FF:FF', 'ethType_0x000077b7',
+            'ethType_0x000088b8', 'gooseAppid_0x00003001', 'gooseAppid_0x00003002', 'TPID_0x7101', 'TPID_0x8100',
+            'gocbRef_LD/LLN0$IntLockB', 'gocbRef_LD/LLN0$GO$gcbA', 'datSet_LD/LLN0$IntLockA', 'datSet_AA1C1Q01A1LD0/LLN0$InterlockingC',
+            'goID_InterlockingA', 'goID_InterlockingF', 'test_FALSE', 'test_TRUE', 'ndsCom_FALSE', 'ndsCom_TRUE',
+            'protocol_GOOSE', 'protocol_SV'
+        ]
+
+        # Helper function for creating abbreviations
+        def create_abbreviation(name_str):
+            if not name_str: return ""
+            parts = re.split(r'_', name_str)
+            parts = [p for p in parts if p and p[0].isalnum()]
+            
+            if not parts:
+                return "name_str"
+            if len(parts) == 1:
+                return parts[0].replace("TrapAreaSum", "TAS").replace("RmsValue", "RVal").replace("TimeAllowedtoLive", "TAL")
+            else:
+                return parts[0] + "_" + parts[1][-3:]
+
+        _abbreviated_static_feature_names = [create_abbreviation(name) for name in _numeric_original_names_for_reference]
+
         adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
 
         if not adv_examples:
@@ -269,20 +308,18 @@ class AttackVisualizer(BaseVisualizer):
 
         selected_examples_for_plot = []
         if num_examples_to_plot > 0:
-            selected_examples_for_plot.append(adv_examples[0])  # First
+            selected_examples_for_plot.append(adv_examples[0])
 
-            if num_examples_to_plot > 1: # Need to add more
-                # Middle samples
+            if num_examples_to_plot > 1:
                 potential_middle = []
-                if len(adv_examples) > 2: # Actual middle elements exist
+                if len(adv_examples) > 2:
                     potential_middle = adv_examples[1:-1]
                 
-                num_middle_needed = num_examples_to_plot - 2 # If last is also taken
+                num_middle_needed = num_examples_to_plot - 2
                 if num_middle_needed > 0 and potential_middle:
                     picked_middle = random.sample(potential_middle, min(num_middle_needed, len(potential_middle)))
                     selected_examples_for_plot.extend(picked_middle)
                 
-                # Add last, ensuring it's not already added and we have space
                 if len(adv_examples) > 1 and adv_examples[-1] not in selected_examples_for_plot and \
                    len(selected_examples_for_plot) < num_examples_to_plot:
                     selected_examples_for_plot.append(adv_examples[-1])
@@ -296,35 +333,49 @@ class AttackVisualizer(BaseVisualizer):
                     current_indices_in_plot.add(id(adv_examples[idx]))
                 idx += 1
         
-        if not selected_examples_for_plot: # Should not happen if adv_examples is not empty
+        if not selected_examples_for_plot:
              raise ValueError(f"No valid examples selected for ERENO attack '{attack_name}'.")
         
-        fig, axes = plt.subplots(len(selected_examples_for_plot), 1, 
-                                 figsize=kwargs.get('figsize', (12, 5 * len(selected_examples_for_plot))),
-                                 squeeze=False) # Ensure axes is always 2D array
-        axes = axes.flatten() # Make it 1D for easy iteration
+        num_rows = len(selected_examples_for_plot)
+        fig = plt.figure(figsize=kwargs.get('figsize', (12, 7 * num_rows))) # Adjusted height for radar
 
         for i, example_info in enumerate(selected_examples_for_plot):
-            ax = axes[i]
+            ax = fig.add_subplot(num_rows, 1, i + 1, projection='polar')
             
             adversarial_input_tensor = example_info.get('adversarial_input') or example_info.get('adversarial_image')
             original_input_tensor = example_info.get('original_input') or example_info.get('original_image')
 
             if adversarial_input_tensor is None:
-                logger.warning(f"Skipping example {i} due to missing adversarial_input.")
-                ax.text(0.5, 0.5, "Adversarial input missing", ha='center', va='center')
+                logger.warning(f"Skipping example {i+1} due to missing adversarial_input.")
+                ax.text(0, 0, "Adversarial input missing", ha='center', va='center')
+                ax.set_xticks([])
+                ax.set_yticks([])
                 continue
 
             adv_sample_np = self.to_numpy(adversarial_input_tensor).flatten()
-            perturbation_np = None
-            feature_labels = [f"F{j}" for j in range(len(adv_sample_np))]
+            if adv_sample_np.size == 0:
+                logger.warning(f"Skipping example {i+1} due to empty adversarial sample.")
+                ax.text(0, 0, "Empty adversarial sample", ha='center', va='center')
+                ax.set_xticks([])
+                ax.set_yticks([])
+                continue
 
+            # Generate feature labels using abbreviations or fallbacks
+            feature_labels_full = []
+            for j in range(len(adv_sample_np)):
+                if j < len(_abbreviated_static_feature_names):
+                    feature_labels_full.append(_abbreviated_static_feature_names[j])
+                else:
+                    # Fallback for features beyond the provided list (1-indexed)
+                    feature_labels_full.append(f"F{j+1}")
+            
+            perturbation_np = None
             if original_input_tensor is not None:
                 orig_sample_np = self.to_numpy(original_input_tensor).flatten()
                 if orig_sample_np.shape == adv_sample_np.shape:
                     perturbation_np = adv_sample_np - orig_sample_np
                 else:
-                    logger.warning(f"Shape mismatch between original ({orig_sample_np.shape}) and adversarial ({adv_sample_np.shape}) samples. Cannot compute perturbation.")
+                    logger.warning(f"Shape mismatch between original ({orig_sample_np.shape}) and adversarial ({adv_sample_np.shape}) samples for example {i+1}. Cannot compute perturbation.")
             
             plot_values = adv_sample_np
             y_label_text = "Adversarial Feature Value"
@@ -333,41 +384,115 @@ class AttackVisualizer(BaseVisualizer):
                 plot_values = perturbation_np
                 y_label_text = "Perturbation (Adv - Orig)"
             
-            indices_to_plot = range(len(plot_values))
-            current_feature_labels = feature_labels
+            if plot_values.size == 0:
+                logger.warning(f"Skipping example {i+1} due to empty plot_values.")
+                ax.text(0, 0, "No data to plot", ha='center', va='center')
+                ax.set_xticks([])
 
-            if len(plot_values) > max_features_to_plot:
+                ax.set_yticks([])
+
+                continue
+
+            current_plot_values = plot_values
+            current_feature_labels = feature_labels_full # Start with all labels
+
+            if len(current_plot_values) > max_features_to_plot:
                 # Select top N features by magnitude of perturbation or value
-                sorted_indices = np.argsort(np.abs(plot_values))[::-1]
+                # Ensure flattening for argsort if current_plot_values might not be 1D
+                sorted_indices = np.argsort(np.abs(current_plot_values.flatten()))[::-1]
                 indices_to_plot = sorted_indices[:max_features_to_plot]
-                plot_values = plot_values[indices_to_plot]
-                current_feature_labels = [feature_labels[j] for j in indices_to_plot]
+                current_plot_values = current_plot_values[indices_to_plot]
+                current_feature_labels = [feature_labels_full[j] for j in indices_to_plot]
             
-            bar_positions = np.arange(len(plot_values))
-            ax.bar(bar_positions, plot_values)
-            ax.set_ylabel(y_label_text)
-            ax.set_xticks(bar_positions)
-            ax.set_xticklabels(current_feature_labels, rotation=45, ha="right")
+            num_vars = len(current_plot_values)
+            if num_vars == 0:
+                 logger.warning(f"Skipping radar plot for example {i+1} due to no features to plot after filtering.")
+                 ax.text(0, 0, "No features to plot", ha='center', va='center')
+                 ax.set_xticks([])
+
+                 ax.set_yticks([])
+
+                 continue
+            
+            angles = np.linspace(0, 2 * np.pi, num_vars, endpoint=False).tolist()
+            # Close the radar shape
+            radar_plot_values = np.concatenate((current_plot_values, [current_plot_values[0]]))
+            radar_angles = angles + [angles[0]]
+
+            ax.plot(radar_angles, radar_plot_values, linewidth=1, linestyle='solid', zorder=3)
+            ax.fill(radar_angles, radar_plot_values, alpha=0.25, zorder=2)
+            
+            # Angular (feature) Ticks and Labels
+            ax.set_xticks(angles)
+            angular_tick_fontsize = 10
+            if num_vars > 40: angular_tick_fontsize = 4
+            elif num_vars > 25: angular_tick_fontsize = 6
+            elif num_vars > 15: angular_tick_fontsize = 8
+            ax.set_xticklabels(current_feature_labels, fontsize=angular_tick_fontsize)
+            ax.tick_params(axis='x', pad=max(3, 15 - num_vars // 5)) # Dynamic padding
+
+            # Radial Ticks (Y-axis for polar plot)
+            data_min_val = np.min(current_plot_values)
+            data_max_val = np.max(current_plot_values)
+            radial_ticks = None
+
+            if np.isclose(data_min_val, data_max_val):
+                val = data_min_val
+                if np.isclose(val, 0): radial_ticks = np.array([0, 0.1])
+                else: 
+                    radial_ticks = np.sort(np.unique([0, val, val + 0.1 * abs(val) if val !=0 else 0.1]))
+                    if len(radial_ticks) < 2 : radial_ticks = np.array([val, val + (0.1 if val == 0 else 0.1*abs(val))])
+                    # Ensure only two distinct ticks for single value case after sorting, or a small range around it
+                    if len(radial_ticks) > 1 and np.isclose(radial_ticks[0], radial_ticks[1]):
+                         radial_ticks = np.array([radial_ticks[0], radial_ticks[0] + (0.1 if radial_ticks[0] == 0 else 0.1*abs(radial_ticks[0]))])
+                    elif len(radial_ticks) > 2:
+                         radial_ticks = radial_ticks[:2]
+            elif data_min_val < data_max_val:
+                # Use MaxNLocator to find good tick values
+                locator = MaxNLocator(nbins=5, prune='both', steps=[1, 2, 2.5, 5, 10])
+                radial_ticks = locator.tick_values(data_min_val, data_max_val)
+
+                if data_min_val < 0 < data_max_val and not any(np.isclose(radial_ticks, 0)):
+                    radial_ticks = np.sort(np.append(radial_ticks, 0))
+                    if len(radial_ticks) > 6: # Re-evaluate if too dense
+                        locator_refined = MaxNLocator(nbins=5, prune='both')
+                        radial_ticks = locator_refined.tick_values(np.min(radial_ticks), np.max(radial_ticks))
+            
+            if radial_ticks is None or len(radial_ticks) < 2 : # Fallback if issues
+                 radial_ticks = np.linspace(data_min_val, data_max_val, 3) if not np.isclose(data_min_val, data_max_val) else np.array([data_min_val, data_min_val + (0.1 if data_min_val == 0 else 0.1*abs(data_min_val))])
+                 if len(radial_ticks) > 1 and np.isclose(radial_ticks[0], radial_ticks[1]): # Ensure distinct ticks
+                    radial_ticks[1] = radial_ticks[0] + (0.1 if radial_ticks[0] == 0 else 0.1*abs(radial_ticks[0]) + 1e-6)
+
+            ax.set_rgrids(radial_ticks, fmt="%.2g")
+            ax.set_rlabel_position(22.5) # Degree position for radial labels
+            for label in ax.get_yticklabels():
+                label.set_fontsize(8) # Smaller font for radial tick labels
+
             ax.grid(True, linestyle='--', alpha=0.7)
 
-            # Predictions
             with torch.no_grad():
-                # Ensure input is correctly shaped (batch_size, num_features)
                 adv_input_for_pred = adversarial_input_tensor.view(1, -1).to(stolen_model.device)
                 stolen_pred_class, _ = stolen_model.predict(adv_input_for_pred)
                 original_pred_class, _ = original_model.predict(adv_input_for_pred)
 
-            plot_title = f"Adv. Sample (Index in selection: {i})\n"
-            plot_title += f"Target Model Pred: {original_pred_class}, Stolen Model Pred: {stolen_pred_class}"
+            plot_title = f"Sample {i+1}: {y_label_text}\\n"
+            # Ensure predictions are scalar for formatting if they are tensors/arrays
+            stolen_pred_item = stolen_pred_class[0].item() if hasattr(stolen_pred_class[0], 'item') else stolen_pred_class[0]
+            original_pred_item = original_pred_class[0].item() if hasattr(original_pred_class[0], 'item') else original_pred_class[0]
+            plot_title += f"Target Pred: {original_pred_item}, Stolen Pred: {stolen_pred_item}"
             
             creation_time_pred = example_info.get('creation_time_prediction')
             if creation_time_pred is not None:
-                # Assuming creation_time_pred is a class index
-                plot_title += f"\nPred at query time (Stolen): {creation_time_pred}"
-            ax.set_title(plot_title, fontsize=10)
+                # Ensure creation_time_pred is scalar if it's a tensor/array
+                creation_pred_item = creation_time_pred.item() if hasattr(creation_time_pred, 'item') else creation_time_pred
+                plot_title += f"\\nQuery Time Stolen Pred: {creation_pred_item}" 
+            
+            ax.set_title(plot_title, fontsize=10, va='bottom', y=1.15) # Adjusted y for title
 
         plt.suptitle(f'ERENO Adversarial Examples from {attack_name}', fontsize=16)
-        plt.tight_layout(rect=[0, 0.03, 1, 0.95]) 
+        # Adjust rect in tight_layout to make space for suptitle and bottom elements
+        fig.tight_layout(rect=[0, 0.03, 1, 0.93])
+
 
         return self.save_plot(fig, filename or f'{attack_name.replace(" ", "_").lower()}_ereno_adversarial_samples.png')
 

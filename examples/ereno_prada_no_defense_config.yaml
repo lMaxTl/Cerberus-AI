@@ -36,8 +36,10 @@ attack_params:
     module: "models.ereno_model"
     class_name: "ERENOModel"
     args:
-      input_shape: [1, 32, 32]
-      num_classes: 10
+      input_dim: 103  
+      num_classes: 8      
+      hidden_dims: [128, 64, 32]  
+      dropout_rate: 0.3
 
   args: # Spezifische Argumente für den PradaAttack Konstruktor
     num_duplication_rounds: 2
