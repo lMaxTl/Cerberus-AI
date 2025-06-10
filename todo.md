@@ -5,6 +5,7 @@
 [] Data-free attacks implementieren
 
 [] Synthese für tabular data implementieren
+-> kleines subset realer daten + chatgpt generierte daten?? + csp vllt gut?
 
 [] Visualisierungen:
     * Representation Similarity (BEYOND)
