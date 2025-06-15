@@ -287,6 +287,7 @@ class ERENOModel(BaseModel):
         """
         return {
             "model_name": "ERENO_MLP",
+            "dataset_type": "ereno",
             "model_type": "Classification",
             "architecture": "SimpleMLP",
             "input_shape": self.input_shape,  

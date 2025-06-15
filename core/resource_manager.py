@@ -64,6 +64,10 @@ class ResourceManager:
                     logger.warning(f"Requested CUDA device {device_idx} not available. "
                                   f"Using default CUDA device instead.")
                     device = torch.device('cuda')
+        # Check if mps is available (Apple)
+        elif torch.backends.mps.is_available() and preferred_device == 'mps':
+            device = torch.device('mps')
+            logger.info("Using Apple MPS device.")
         elif preferred_device is not None and preferred_device != 'cpu':
             logger.warning(f"CUDA not available. Using CPU instead of requested {preferred_device}.")
         

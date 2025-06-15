@@ -241,6 +241,7 @@ class MNISTModel(BaseModel):
         """
         return {
             "model_name": "MNIST_CNN",
+            "dataset_type": "mnist",
             "model_type": "Classification",
             "architecture": "SimpleCNN",
             "input_shape": self.input_shape,
