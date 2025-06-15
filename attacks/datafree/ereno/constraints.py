@@ -6,7 +6,8 @@ Dieses Modul implementiert die Constraint-Anwendung für realistische Datengener
 import random
 import numpy as np
 from typing import Dict, Any
-from config import get_feature_bounds
+
+from attacks.datafree.ereno.config import get_feature_bounds
 
 
 def apply_inter_feature_constraints(sample: Dict[str, Any], 

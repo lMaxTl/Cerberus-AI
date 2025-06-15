@@ -1,12 +1,11 @@
 """
-ERENO Synthetic Data Generator - Konfigurationsmodul
-Dieses Modul enthält alle Konfigurationsdaten für die Generierung synthetischer Daten.
+ERENO Synthetic Data Generator - Configurationsmodul
+This Modul contains all configuration data for the generation of synthetic data.
 """
 
 import math
 from typing import Dict, List, Any
 
-# Numerische Features mit statistischen Informationen
 USER_PROVIDED_NUMERICAL_FEATURES_INFO = {
     "ismARmsValue": {"count": 2955738.0, "unique": float('nan'), "top": float('nan'), "freq": float('nan'), "mean": 3.658494e-06, "std": 0.0002477864, "min": -0.004669723, "25%": -4.181586e-05, "50%": -4.297003e-06, "75%": 3.004743e-05, "max": 0.005637247 },
     "cbStatusDiff": {"count": 2955738.0, "unique": float('nan'), "top": float('nan'), "freq": float('nan'), "mean": 0.005921364, "std": 0.09757005, "min": -1.0, "25%": 0.0, "50%": 0.0, "75%": 0.0, "max": 1.0 },
@@ -68,7 +67,6 @@ USER_PROVIDED_NUMERICAL_FEATURES_INFO = {
     "cbStatus": {"count": 2955738.0, "unique": float('nan'), "top": float('nan'), "freq": float('nan'), "mean": 0.1341208, "std": 0.3407821, "min": 0.0, "25%": 0.0, "50%": 0.0, "75%": 0.0, "max": 1.0 }
 }
 
-# Kategoriale Features mit möglichen Werten
 CATEGORICAL_FEATURES_INFO = {
     "ethDst": {"values": ["01:a0:f4:08:2f:77", "FF:FF:FF:FF:FF:11", "FF:FF:FF:FF:FF:22", "FF:FF:FF:FF:FF:33", "FF:FF:FF:FF:FF:44", "FF:FF:FF:FF:FF:55", "FF:FF:FF:FF:FF:66", "FF:FF:FF:FF:FF:FF", "FF:FF:FF:FF:FF:77", "FF:FF:FF:FF:FF:AA", "FF:FF:FF:FF:FF:BB", "FF:FF:FF:FF:FF:CC", "FF:FF:FF:FF:FF:DD", "FF:FF:FF:FF:FF:EE", "FF:FF:FF:FF:FF:AB", "FF:FF:FF:FF:FF:AC"]},
     "ethSrc": {"values": ["00:a0:f4:08:2f:77", "FF:FF:FF:FF:FF:11", "FF:FF:FF:FF:FF:22", "FF:FF:FF:FF:FF:33", "FF:FF:FF:FF:FF:44", "FF:FF:FF:FF:FF:55", "FF:FF:FF:FF:FF:66", "FF:FF:FF:FF:FF:FF", "FF:FF:FF:FF:FF:77", "FF:FF:FF:FF:FF:AA", "FF:FF:FF:FF:FF:BB", "FF:FF:FF:FF:FF:CC", "FF:FF:FF:FF:FF:DD", "FF:FF:FF:FF:FF:EE", "FF:FF:FF:FF:FF:AB", "FF:FF:FF:FF:FF:AC"]},
@@ -83,13 +81,11 @@ CATEGORICAL_FEATURES_INFO = {
     "protocol": {"values": ["SV", "GOOSE"]},
 }
 
-# Klassenlabels
 CLASS_LABELS = [
     "normal", "random_replay", "inverse_replay", "masquerade_fake_fault",
     "masquerade_fake_normal", "injection", "high_StNum", "poisoned_high_rate"
 ]
 
-# Features die als Ganzzahlen behandelt werden sollen
 INTEGER_FEATURE_NAMES = [
     "cbStatusDiff", "frameLengthDiff", "StNum", "apduSizeDiff",
     "numDatSetEntries", "APDUSize", "confRev", "SqNum", "stDiff",
@@ -98,17 +94,17 @@ INTEGER_FEATURE_NAMES = [
 ]
 
 def get_all_feature_names() -> List[str]:
-    """Gibt alle Feature-Namen zurück (numerisch + kategorial)."""
+    """Returns all feature names (numerical + categorical)."""
     numerical_features = list(USER_PROVIDED_NUMERICAL_FEATURES_INFO.keys())
     categorical_features = list(CATEGORICAL_FEATURES_INFO.keys())
     return numerical_features + categorical_features
 
 def is_integer_feature(feature_name: str) -> bool:
-    """Prüft ob ein Feature als Integer behandelt werden soll."""
+    """Checks if a feature should be treated as an integer."""
     return feature_name in INTEGER_FEATURE_NAMES
 
 def get_feature_bounds(feature_name: str) -> tuple:
-    """Gibt Min/Max-Werte für ein numerisches Feature zurück."""
+    """Returns min/max values for a numerical feature."""
     if feature_name in USER_PROVIDED_NUMERICAL_FEATURES_INFO:
         stats = USER_PROVIDED_NUMERICAL_FEATURES_INFO[feature_name]
         return stats["min"], stats["max"]

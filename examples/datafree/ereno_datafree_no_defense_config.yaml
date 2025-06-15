@@ -1,0 +1,83 @@
+# ERENO DataFree Attack Configuration - No Defense
+experiment_name: "ERENO_DataFree_No_Defense"
+device: "mps"
+
+target_model_params:
+  model_name: "ereno_model"
+  args:
+    input_dim: 103
+    num_classes: 8             
+    hidden_dims: [128, 64, 32] # Example hidden layer structure for the MLP
+    dropout_rate: 0.3   
+  train_new: false    
+  training_epochs: 3          
+  model_filename: "target_ereno_mlp.pth"
+  existing_model_path: "./data/ereno/target_ereno_mlp.pth"
+  verbose: 1 
+
+data_params:
+  dataset_type: "ereno_dataset" 
+  args:
+    data_path: "./data/ereno/"     # Path where ERENO ARFF files are located
+    train_filename: "train.arff"  # Name of the training ARFF file
+    test_filename: "test.arff"    # Name of the testing ARFF file
+    val_split_ratio: 0.2          # Fraction of training data for validation
+  batch_size: 64
+  initial_seed_size: 880
+
+attack_params:
+  attack_type: "datafree_attack"
+  attack_name: "DataFree_ERENO_Attack"
+
+  substitute_model_params:
+    model_name: "ereno_model" 
+    module: "models.ereno_model" 
+    class_name: "ERENOModel"
+    args:
+      input_dim: 103  
+      num_classes: 8      
+      hidden_dims: [128, 64, 32]  
+      dropout_rate: 0.3
+
+  args:
+    total_query_budget: 15000
+    seed_percentage: 0.1
+    num_rounds: 12
+    batch_size: 150
+    synthetic_data_size: 75000
+    active_learning_method: "dfal_kcenter"
+    adversarial_method: "deepfool"
+    epochs_substitute: 15
+    lr_substitute: 0.001
+    seed: 42
+    store_query_history: true
+
+  distributed_attack_manager:
+    num_clients: 1
+
+defense_params:
+  enabled: false
+
+phases:
+  attack:
+    type: "attack"
+    enabled: true
+    evaluate: true
+
+visualization:
+  enabled: true 
+  attack_visualizer:
+    type: "attack_visualizer" 
+    args:
+      max_plot_queries_umap: 50000
+      max_plot_benign_queries_umap: 50000
+      umap_gif_frame_interval: 100
+      max_plot_queries_gif: 20000
+      max_plot_benign_queries_gif: 20000
+  model_comparison_visualizer:
+    type: "model_comparison_visualizer"
+    args: {}
+
+export_formats: ["json", "csv", "markdown"]
+
+

@@ -1,13 +1,14 @@
 """
-ERENO Synthetic Data Generator - Datenstrukturen
-Dieses Modul enthält die Hauptdatenstrukturen für die Datengenerierung.
+ERENO Synthetic Data Generator - data structures
+This module contains the main data structures for data generation.
 """
 
 import random
 import numpy as np
 from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
-from config import (
+
+from attacks.datafree.ereno.config import (
     USER_PROVIDED_NUMERICAL_FEATURES_INFO, 
     CATEGORICAL_FEATURES_INFO, 
     CLASS_LABELS,
@@ -18,7 +19,7 @@ from config import (
 
 @dataclass
 class DatasetConfig:
-    """Konfiguration für die Dataset-Generierung."""
+    """Configuration for the Dataset Generation."""
     numerical_features: Dict[str, Dict[str, float]]
     categorical_features: Dict[str, Dict[str, List[str]]]
     class_labels: List[str]
@@ -26,7 +27,7 @@ class DatasetConfig:
     
     @classmethod
     def default(cls):
-        """Erstellt eine Standard-Konfiguration."""
+        """Creates a default configuration."""
         return cls(
             numerical_features=USER_PROVIDED_NUMERICAL_FEATURES_INFO,
             categorical_features=CATEGORICAL_FEATURES_INFO,
@@ -37,19 +38,19 @@ class DatasetConfig:
 
 
 class StatisticalDistribution:
-    """Hilfsfunktionen für statistische Verteilungen."""
-    
+    """Helper functions for statistical distributions."""
+
     @staticmethod
     def generate_from_normal(mean: float, std: float, min_val: float, max_val: float, 
                            is_integer: bool = False) -> float:
         """
-        Generiert einen Wert aus einer Normalverteilung mit Clipping auf Min/Max.
+        Generates a value from a normal distribution with clipping to min/max.
         """
         if std == 0:
-            # Wenn Standardabweichung 0 ist, verwende den Mittelwert
+            # If standard deviation is 0, use the mean
             value = mean
         else:
-            # Normalverteilung mit Clipping
+            # Normal distribution with clipping
             value = np.random.normal(mean, std)
             value = np.clip(value, min_val, max_val)
         
@@ -62,9 +63,9 @@ class StatisticalDistribution:
                               min_val: float, max_val: float, 
                               is_integer: bool = False) -> float:
         """
-        Generiert einen Wert basierend auf Quartilen mit einer Beta-Verteilung.
+        Generates a value based on quartiles using a beta distribution.
         """
-        # Normalisiere die Quartile auf [0,1]
+        # Normalize quartiles to [0,1]
         range_val = max_val - min_val
         if range_val == 0:
             return min_val if not is_integer else int(min_val)
@@ -72,17 +73,17 @@ class StatisticalDistribution:
         norm_q25 = (q25 - min_val) / range_val
         norm_q50 = (q50 - min_val) / range_val
         norm_q75 = (q75 - min_val) / range_val
-        
-        # Verwende Beta-Verteilung basierend auf Quartilen
-        # Einfache Approximation: alpha und beta aus Quartilen schätzen
+
+        # Use beta distribution based on quartiles
+        # Simple approximation: estimate alpha and beta from quartiles
         if norm_q50 > 0.5:
             alpha = 2.0
             beta = 1.5
         else:
             alpha = 1.5
             beta = 2.0
-            
-        # Generiere Wert aus Beta-Verteilung
+
+        # Generate value from beta distribution
         beta_value = np.random.beta(alpha, beta)
         value = min_val + beta_value * range_val
         
@@ -92,7 +93,7 @@ class StatisticalDistribution:
 
 
 class SampleGenerator:
-    """Hauptklasse für die Generierung einzelner Samples."""
+    """Main class for generating individual samples."""
     
     def __init__(self, config: DatasetConfig, random_seed: Optional[int] = None):
         self.config = config
@@ -101,14 +102,14 @@ class SampleGenerator:
             np.random.seed(random_seed)
     
     def generate_numerical_feature(self, feature_name: str) -> float:
-        """Generiert einen Wert für ein numerisches Feature."""
+        """Generates a value for a numerical feature."""
         if feature_name not in self.config.numerical_features:
-            raise ValueError(f"Unbekanntes numerisches Feature: {feature_name}")
-        
+            raise ValueError(f"Unknown numerical feature: {feature_name}")
+
         stats = self.config.numerical_features[feature_name]
         is_int = is_integer_feature(feature_name)
-        
-        # Verwende Normalverteilung als Standard
+
+        # Use normal distribution as default
         return StatisticalDistribution.generate_from_normal(
             mean=stats["mean"],
             std=stats["std"],
@@ -118,38 +119,38 @@ class SampleGenerator:
         )
     
     def generate_categorical_feature(self, feature_name: str) -> str:
-        """Generiert einen Wert für ein kategoriales Feature."""
+        """Generates a value for a categorical feature."""
         if feature_name not in self.config.categorical_features:
-            raise ValueError(f"Unbekanntes kategoriales Feature: {feature_name}")
-        
+            raise ValueError(f"Unknown categorical feature: {feature_name}")
+
         values = self.config.categorical_features[feature_name]["values"]
         return random.choice(values)
     
     def generate_class_label(self) -> str:
-        """Generiert ein zufälliges Klassenlabel."""
+        """Generates a random class label."""
         return random.choice(self.config.class_labels)
     
     def generate_base_sample(self, target_class: Optional[str] = None) -> Dict[str, Any]:
         """
-        Generiert ein Basis-Sample ohne Constraints.
-        
+        Generates a base sample without constraints.
+
         Args:
-            target_class: Gewünschtes Klassenlabel (optional)
-            
+            target_class: Desired class label (optional)
+
         Returns:
-            Dictionary mit allen Features und Klassenlabel
+            Dictionary with all features and class label
         """
         sample = {}
-        
-        # Generiere numerische Features
+
+        # Generate numerical features
         for feature_name in self.config.numerical_features.keys():
             sample[feature_name] = self.generate_numerical_feature(feature_name)
-        
-        # Generiere kategoriale Features
+
+        # Generate categorical features
         for feature_name in self.config.categorical_features.keys():
             sample[feature_name] = self.generate_categorical_feature(feature_name)
-        
-        # Setze Klassenlabel
+
+        # Set class label
         if target_class is not None:
             sample["@class@"] = target_class
         else:
@@ -159,29 +160,29 @@ class SampleGenerator:
     
     def validate_sample(self, sample: Dict[str, Any]) -> bool:
         """
-        Validiert ein Sample gegen die konfigurierten Grenzen.
+        Validates a sample against the configured boundaries.
         
         Args:
-            sample: Zu validierendes Sample
-            
+            sample: Sample to validate
+
         Returns:
-            True wenn Sample gültig ist
+            True if sample is valid
         """
-        # Prüfe numerische Features
+        # Check numerical features
         for feature_name, value in sample.items():
             if feature_name in self.config.numerical_features:
                 stats = self.config.numerical_features[feature_name]
                 if not (stats["min"] <= value <= stats["max"]):
                     return False
-        
-        # Prüfe kategoriale Features
+
+        # Check categorical features
         for feature_name, value in sample.items():
             if feature_name in self.config.categorical_features:
                 valid_values = self.config.categorical_features[feature_name]["values"]
                 if value not in valid_values:
                     return False
-        
-        # Prüfe Klassenlabel
+
+        # Check class label
         if "@class@" in sample:
             if sample["@class@"] not in self.config.class_labels:
                 return False
