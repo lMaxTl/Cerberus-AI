@@ -27,3 +27,4 @@ Pipfile
 /output/
 .vscode/
 venv/
+__marimo__
