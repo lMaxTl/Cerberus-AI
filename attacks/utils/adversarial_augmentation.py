@@ -145,7 +145,7 @@ class DeepFoolAttack:
                     grad_norm = torch.norm(grad.flatten())
                     if grad_norm > 1e-8:  # Avoid division by zero
                         distance = abs(diff_value) / grad_norm
-                        perturbation = (diff_value / (grad_norm ** 2)) * grad
+                        perturbation = (diff_value / (grad_norm * grad_norm)) * grad
                     else:
                         continue
                 elif self.norm_type == "linf":
@@ -350,16 +350,20 @@ class AdversarialAugmenter:
         
         logger.debug(f"Generating adversarial samples for {clean_samples.size(0)} clean samples")
         
+        # Ensure clean_samples is on the same device as the model/attack
+        clean_samples = clean_samples.to(self.device)
+
         # Generate adversarial examples
         adversarial_samples = self.attack.generate_adversarial(
             model=substitute_model,
-            inputs=clean_samples,
+            inputs=clean_samples, 
             data_range=data_range,
             feature_metadata=feature_metadata
-        )
+        ) 
         
         # Compute perturbation statistics
-        perturbations = adversarial_samples - clean_samples
+        # Ensure clean_samples is on the same device as adversarial_samples for subtraction
+        perturbations = adversarial_samples - clean_samples.to(adversarial_samples.device)
         perturbation_norms = torch.norm(perturbations.view(perturbations.size(0), -1), dim=1)
         
         logger.debug(f"Generated adversarial samples with perturbation norms: "
@@ -376,22 +380,24 @@ class AdversarialAugmenter:
         Returns:
             Dictionary with attack information
         """
-        info = {
+        info: Dict[str, Any] = {
             'method': self.method,
             'device': str(self.device)
         }
         
         # Add method-specific information
-        if hasattr(self.attack, 'max_iterations'):
-            info['max_iterations'] = self.attack.max_iterations
-        if hasattr(self.attack, 'overshoot'):
-            info['overshoot'] = self.attack.overshoot
-        if hasattr(self.attack, 'epsilon'):
-            info['epsilon'] = self.attack.epsilon
-        if hasattr(self.attack, 'norm_type'):
-            info['norm_type'] = self.attack.norm_type
-        if hasattr(self.attack, 'targeted'):
-            info['targeted'] = self.attack.targeted
+        if isinstance(self.attack, DeepFoolAttack):
+            if hasattr(self.attack, 'max_iterations'):
+                info['max_iterations'] = str(self.attack.max_iterations)
+            if hasattr(self.attack, 'overshoot'):
+                info['overshoot'] = str(self.attack.overshoot)
+            if hasattr(self.attack, 'norm_type'):
+                info['norm_type'] = str(self.attack.norm_type)
+        elif isinstance(self.attack, FGSMAttack):
+            if hasattr(self.attack, 'epsilon'):
+                info['epsilon'] = str(self.attack.epsilon)
+            if hasattr(self.attack, 'targeted'):
+                info['targeted'] = str(self.attack.targeted)
         
         return info
 

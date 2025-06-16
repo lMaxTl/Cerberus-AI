@@ -456,7 +456,19 @@ class ERENODataset(BaseDataset):
         editable_mask_list = [False] * num_total_features 
 
         _numeric_original_names_for_reference = [
-            'Time', 'isbA', 'isbB', 'isbC', 'ismA', 'ismB', 'ismC', 'vsbA', 'vsbB', 'vsbC', 'vsmA', 'vsmB', 'vsmC',
+            'Time', 
+            'isbA', 
+            'isbB', 
+            'isbC', 
+            'ismA', 
+            'ismB', 
+            'ismC', 
+            'vsbA', 
+            'vsbB', 
+            'vsbC', 
+            'vsmA', 
+            'vsmB', 
+            'vsmC',
             'isbARmsValue', 'isbBRmsValue', 'isbCRmsValue', 'ismARmsValue', 'ismBRmsValue', 'ismCRmsValue',
             'vsbARmsValue', 'vsbBRmsValue', 'vsbCRmsValue', 'vsmARmsValue', 'vsmBRmsValue', 'vsmCRmsValue',
             'isbATrapAreaSum', 'isbBTrapAreaSum', 'isbCTrapAreaSum', 'ismATrapAreaSum', 'ismBTrapAreaSum', 'ismCTrapAreaSum',

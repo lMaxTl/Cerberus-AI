@@ -200,7 +200,7 @@ class BenignSimulationPhase(ExperimentPhase):
             validation_loader=self.experiment_runner.validation_loader,
             target_model=model_to_query,
             distributed_manager=benign_manager,
-            device=str(self.experiment_runner.device)
+            device=str(self.experiment_runner.device) # Ensure global device is used
         )
         
         # Perform queries
@@ -346,7 +346,10 @@ class ExperimentRunner:
         data_config = self.config['data_params']
         
         try:
-            self.data_handler = DatasetFactory.create_dataset(data_config)
+            self.data_handler = DatasetFactory.create_dataset(
+                data_config,
+                device=str(self.device) 
+            )
             
             self.train_loader, self.test_loader = self.data_handler.load_data(
                 batch_size=data_config['batch_size']
@@ -388,7 +391,7 @@ class ExperimentRunner:
         try:
             self.target_model = ModelFactory.create_model(
                 model_config, 
-                device=str(self.device)
+                device=str(self.device) # Ensure global device is used
             )
 
             existing_model_path = model_config.get('existing_model_path')
@@ -437,13 +440,13 @@ class ExperimentRunner:
             
             self.active_defense = DefenseFactory.create_defense(
                 defense_config,
-                device=str(self.device)
+                device=str(self.device) 
             )
             
             self.defended_target_model = DefendedModel(
                 target_model=self.target_model,
                 defense=self.active_defense,
-                device=str(self.device)
+                device=str(self.device) 
             )
             
             logger.info(f"Defense {self.active_defense.__class__.__name__} initialized")
@@ -492,7 +495,7 @@ class ExperimentRunner:
             )
             sub_model_args = {
                 **sub_model_config.get('args', {}),
-                'device': str(self.device) # Ensure device is passed to sub model
+                'device': str(self.device) # Ensure global device is passed to sub model
             }
 
             # Get the validation loader for BenignUser initialization in BaseAttack
@@ -513,7 +516,7 @@ class ExperimentRunner:
                 substitute_model_args=sub_model_args,
                 initial_seed_loader=self.initial_seed_loader,
                 distributed_attack_manager=self.distributed_attack_manager, 
-                device=str(self.device),
+                device=str(self.device), 
                 attack_name=attack_params_config.get('attack_name', 'GenericAttack'),
                 benign_user_validation_loader=benign_loader_for_attack,
                 data_handler=self.data_handler if is_tabular else None

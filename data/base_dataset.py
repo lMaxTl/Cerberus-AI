@@ -25,20 +25,22 @@ class BaseDataset(DatasetInterface):
     data loading, splitting, and preprocessing.
     """
     
-    def __init__(self, data_path: str, validation_split: float = 0.1, device: str = None, **kwargs):
+    def __init__(self, data_path: str, validation_split: float = 0.1, device: Optional[str] = None, **kwargs):
         """
         Initialize the base dataset.
         
         Args:
             data_path: Path to the dataset
             validation_split: Fraction of training data to use for validation
-            device: Device to use ('cpu', 'cuda', or specific GPU index)
+            device: Device to use ('cpu', 'cuda', or specific GPU index). This can be passed directly or via kwargs.
             **kwargs: Additional keyword arguments for specific implementations
         """
         self.data_path = data_path
         self.validation_split = validation_split
         
-        self.resource_manager = ResourceManager(preferred_device=device)
+        # Prioritize device passed directly, then from kwargs, then default to None (ResourceManager handles default)
+        effective_device = device if device is not None else kwargs.get('device')
+        self.resource_manager = ResourceManager(preferred_device=effective_device)
         self.device = self.resource_manager.get_device()
         
         self.dataset_name = kwargs.get('dataset_name', self.__class__.__name__)

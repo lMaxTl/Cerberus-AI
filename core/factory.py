@@ -179,19 +179,68 @@ class AttackFactory(BaseFactory):
             logger.error(f"Failed to create attack: {e}")
             raise ValueError(f"Failed to create attack: {e}") from e
 
+class DatasetFactory(BaseFactory):
+    """
+    Factory for creating dataset instances.
+    """
+    
+    @staticmethod
+    def create_dataset(config: Dict[str, Any], device: Optional[str] = None) -> DatasetInterface:
+        """
+        Creates a dataset instance based on configuration.
+        
+        Args:
+            config: Configuration dictionary
+            device: Device to use for dataset-related operations (e.g., if tensors are moved to device)
+            
+        Returns:
+            Dataset instance
+            
+        Raises:
+            ValueError: If the dataset cannot be created
+        """
+        dataset_name = config.get('dataset_type')
+        
+        # Try to get from registry first
+        if dataset_name:
+            dataset_class = dataset_registry.get(dataset_name)
+            if dataset_class:
+                logger.info(f"Creating dataset '{dataset_name}' from registry")
+                dataset_args = config.get('args', {})
+                if device: 
+                    dataset_args['device'] = device
+                return dataset_class(**dataset_args)
+        
+        # Fall back to module/class import
+        module_path = config.get('module')
+        class_name = config.get('class_name')
+        
+        if not module_path or not class_name:
+            raise ValueError("Dataset configuration must include 'module' and 'class_name' or a registered 'dataset_name'")
+        
+        try:
+            dataset_class = BaseFactory.import_class(module_path, class_name)
+            dataset_args = config.get('args', {})
+            if device: # Pass device to dataset args if provided
+                dataset_args['device'] = device
+            return dataset_class(**dataset_args)
+        except Exception as e:
+            logger.error(f"Failed to create dataset: {e}")
+            raise ValueError(f"Failed to create dataset: {e}") from e
+
 class DefenseFactory(BaseFactory):
     """
     Factory for creating defense instances.
     """
     
     @staticmethod
-    def create_defense(config: Dict[str, Any], device: Optional[str] = None) -> DefenseInterface: # Added Optional for device
+    def create_defense(config: Dict[str, Any], device: Optional[str] = None) -> DefenseInterface:
         """
         Creates a defense instance based on configuration.
         
         Args:
             config: Configuration dictionary
-            device: Device to use ('cpu', 'cuda', or specific GPU index)
+            device: Device to use for defense mechanism
             
         Returns:
             Defense instance
@@ -227,47 +276,3 @@ class DefenseFactory(BaseFactory):
         except Exception as e:
             logger.error(f"Failed to create defense: {e}")
             raise ValueError(f"Failed to create defense: {e}") from e
-
-class DatasetFactory(BaseFactory):
-    """
-    Factory for creating dataset instances.
-    """
-    
-    @staticmethod
-    def create_dataset(config: Dict[str, Any]) -> DatasetInterface:
-        """
-        Creates a dataset instance based on configuration.
-        
-        Args:
-            config: Configuration dictionary
-            
-        Returns:
-            Dataset instance
-            
-        Raises:
-            ValueError: If the dataset cannot be created
-        """
-        dataset_type = config.get('dataset_type')
-        
-        # Try to get from registry first
-        if dataset_type:
-            dataset_class = dataset_registry.get(dataset_type)
-            if dataset_class:
-                logger.info(f"Creating dataset '{dataset_type}' from registry")
-                dataset_args = config.get('args', {})
-                return dataset_class(**dataset_args)
-        
-        # Fall back to module/class import
-        module_path = config.get('module')
-        class_name = config.get('class_name')
-        
-        if not module_path or not class_name:
-            raise ValueError("Dataset configuration must include 'module' and 'class_name' or a registered 'dataset_type'")
-        
-        try:
-            dataset_class = BaseFactory.import_class(module_path, class_name)
-            dataset_args = config.get('args', {})
-            return dataset_class(**dataset_args)
-        except Exception as e:
-            logger.error(f"Failed to create dataset: {e}")
-            raise ValueError(f"Failed to create dataset: {e}") from e
