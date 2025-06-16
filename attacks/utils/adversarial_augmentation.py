@@ -12,6 +12,8 @@ import numpy as np
 from typing import Optional, Tuple, Union, Dict, Any
 import logging
 
+from utils.tabular_patching import apply_ereno_specific_corrections, apply_tabular_corrections
+
 logger = logging.getLogger(__name__)
 
 
@@ -189,113 +191,14 @@ class DeepFoolAttack:
         Args:
             sample: Sample to constrain
             feature_metadata: Metadata about features
-            
+        
         Returns:
             Constrained sample
         """
-        # This is a placeholder for feature-specific constraints
-        # In practice, you might have categorical features that should remain unchanged,
-        # or continuous features with specific ranges
-        
-        constrained_sample = sample.clone()
-        
-        # Example: If we have categorical features, we might want to keep them unchanged
-        # or round them to the nearest valid category
-        
+        constrained_sample = apply_tabular_corrections(sample, feature_metadata, self.device)
+        if feature_metadata.get("dataset_name_for_specific_corrections") == "ERENO":
+            constrained_sample = apply_ereno_specific_corrections(constrained_sample, feature_metadata, self.device)
         return constrained_sample
-
-
-class FGSMAttack:
-    """
-    Fast Gradient Sign Method (FGSM) for generating adversarial examples.
-    
-    A simpler alternative to DeepFool that uses the sign of the gradient
-    to generate adversarial perturbations.
-    """
-    
-    def __init__(self, epsilon: float = 0.1, targeted: bool = False,
-                 device: Optional[torch.device] = None):
-        """
-        Initialize the FGSM attack.
-        
-        Args:
-            epsilon: Perturbation magnitude
-            targeted: Whether to perform targeted attack
-            device: Device to use for computations
-        """
-        self.epsilon = epsilon
-        self.targeted = targeted
-        self.device = device or torch.device('cpu')
-        
-        logger.info(f"FGSM initialized: epsilon={epsilon}, targeted={targeted}")
-    
-    def generate_adversarial(self, model: nn.Module, inputs: torch.Tensor,
-                           labels: Optional[torch.Tensor] = None,
-                           target_labels: Optional[torch.Tensor] = None,
-                           data_range: Tuple[float, float] = (0.0, 1.0),
-                           feature_metadata: Optional[Dict] = None) -> torch.Tensor:
-        """
-        Generate adversarial examples using FGSM.
-        
-        Args:
-            model: Target model to attack
-            inputs: Input samples to perturb
-            labels: True labels (for untargeted attack)
-            target_labels: Target labels (for targeted attack)
-            data_range: Valid range for input data
-            feature_metadata: Metadata about features
-            
-        Returns:
-            Adversarial examples
-        """
-        model.eval()
-        inputs = inputs.to(self.device)
-        inputs.requires_grad_(True)
-        
-        # Forward pass
-        outputs = model(inputs)
-        
-        # Compute loss
-        if self.targeted and target_labels is not None:
-            # Targeted attack: minimize loss for target class
-            target_labels = target_labels.to(self.device)
-            loss = F.cross_entropy(outputs, target_labels)
-            loss_multiplier = -1  # Minimize loss
-        else:
-            # Untargeted attack: maximize loss for true class
-            if labels is None:
-                # Use model's prediction as the "true" label
-                labels = torch.argmax(outputs, dim=1)
-            labels = labels.to(self.device)
-            loss = F.cross_entropy(outputs, labels)
-            loss_multiplier = 1  # Maximize loss
-        
-        # Compute gradients
-        loss.backward()
-        
-        # Generate perturbation
-        perturbation = loss_multiplier * self.epsilon * torch.sign(inputs.grad)
-        
-        # Apply perturbation
-        adversarial_inputs = inputs + perturbation
-        
-        # Clamp to valid range
-        min_val, max_val = data_range
-        adversarial_inputs = torch.clamp(adversarial_inputs, min_val, max_val)
-        
-        # Apply feature-specific constraints if available
-        if feature_metadata is not None:
-            adversarial_inputs = self._apply_feature_constraints(
-                adversarial_inputs, feature_metadata
-            )
-        
-        return adversarial_inputs.detach()
-    
-    def _apply_feature_constraints(self, sample: torch.Tensor, 
-                                  feature_metadata: Dict) -> torch.Tensor:
-        """Apply feature-specific constraints for tabular data."""
-        # Similar to DeepFool implementation
-        return sample
 
 
 class AdversarialAugmenter:
@@ -322,8 +225,6 @@ class AdversarialAugmenter:
         # Initialize the specific attack method
         if self.method == "deepfool":
             self.attack = DeepFoolAttack(device=device, **method_kwargs)
-        elif self.method == "fgsm":
-            self.attack = FGSMAttack(device=device, **method_kwargs)
         else:
             raise ValueError(f"Unknown adversarial method: {method}")
         
