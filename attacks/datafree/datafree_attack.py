@@ -610,11 +610,7 @@ class DataFreeAttack(BaseAttack):
                     'overshoot': 0.02,
                     'norm_type': 'l2'
                 }
-            elif self.adversarial_method == "fgsm":
-                adv_kwargs = {
-                    'epsilon': 0.1,
-                    'targeted': False
-                }
+            
             
             self.adversarial_augmenter = create_adversarial_augmenter(
                 method=self.adversarial_method,
