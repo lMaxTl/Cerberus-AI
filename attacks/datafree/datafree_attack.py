@@ -8,6 +8,9 @@ synthetic data generation, active learning, and adversarial augmentation.
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
+from sklearn.preprocessing import StandardScaler, OneHotEncoder, LabelEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
 import numpy as np
 import pandas as pd
 import random
@@ -23,6 +26,9 @@ from attacks.utils.active_learning import create_active_learner
 from attacks.utils.adversarial_augmentation import create_adversarial_augmenter
 from attacks.datafree.ereno.sample_generator import BatchSampleGenerator
 from attacks.datafree.ereno.data_structures import DatasetConfig
+from attacks.utils.active_learning import CombinedActiveLearner
+from attacks.utils.active_learning import KCenterSelector
+from attacks.utils.active_learning import DFALSelector
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +114,7 @@ class SyntheticDataGenerator:
         """
         self.data_type = data_type.lower()
         self.target_model_info = target_model_info
+        self.seed = seed
         self.device = device
         
         if seed is not None:
@@ -150,28 +157,27 @@ class SyntheticDataGenerator:
     def _generate_ereno_like_data(self, size: int, 
                                  distribution: Optional[Dict[str, float]] = None) -> torch.Tensor:
         """Generate ERENO-like tabular data."""
-        config = DatasetConfig.default()
-        seed = 42
-        generator = BatchSampleGenerator(config, seed)
+        ereno_config = DatasetConfig.default()
+        # Use the seed from the SyntheticDataGenerator instance
+        generator = BatchSampleGenerator(ereno_config, self.seed) 
 
         try:
             if distribution:
-                invalid_classes = [cls for cls in distribution.keys() if cls not in config.class_labels]
+                invalid_classes = [cls for cls in distribution.keys() if cls not in ereno_config.class_labels]
                 if invalid_classes:
-                    raise ValueError(f"Invalid class distribution: {distribution}")
-                
-                dataset = generator.generate_balanced_dataset(size, distribution)
-                
+                    raise ValueError(f"Invalid class distribution: {distribution}. Valid classes are {ereno_config.class_labels}")
+                raw_dataset = generator.generate_balanced_dataset(size, distribution)
             else:
-                dataset = generator.generate_balanced_dataset(size)
+                raw_dataset = generator.generate_balanced_dataset(size)
         except Exception as e:
             logger.error(f"Error during ERENO-like data generation: {e}")
             raise
         
+        if not raw_dataset:
+            raise ValueError("Generated dataset is empty. Check ERENO configuration and generation parameters.")
+
         df = pd.DataFrame(raw_dataset)
 
-        # Ensure all columns defined in config are present, even if generator missed some
-        # This is important for consistent preprocessor application
         numerical_feature_names = list(ereno_config.numerical_features.keys())
         categorical_feature_names = list(ereno_config.categorical_features.keys())
         
@@ -179,71 +185,109 @@ class SyntheticDataGenerator:
         for col in all_expected_features:
             if col not in df.columns:
                 logger.warning(f"Feature '{col}' from ERENO config not found in generated batch. Adding as NaN.")
-                df[col] = np.nan # Preprocessor will handle NaNs based on its setup
+                df[col] = np.nan 
 
-        # Define transformers based on ERENODataset logic
-        # Numerical features: StandardScaler
-        # Categorical features: OneHotEncoder
-        
-        # Prepare categories for OneHotEncoder to ensure consistent output columns
-        # ereno_config.categorical_features is Dict[str, List[Any]]
-        # e.g., {"feature_name": ["cat1", "cat2"]}
         ohe_categories = []
         for cat_feature_name in categorical_feature_names:
-            categories_for_feature = ereno_config.categorical_features.get(cat_feature_name)
-            if categories_for_feature is None:
-                logger.error(f"Categorical feature '{cat_feature_name}' is missing category list in DatasetConfig. This will cause OHE to fail or be inconsistent.")
-                # Fallback: let OHE infer, but this is risky for consistency
-                ohe_categories.append(df[cat_feature_name].dropna().unique().tolist())
+            categories_from_config_entry = ereno_config.categorical_features.get(cat_feature_name)
+            
+            current_feature_cats_list = []
+            if isinstance(categories_from_config_entry, dict) and 'values' in categories_from_config_entry:
+                current_feature_cats_list = categories_from_config_entry['values']
+            elif isinstance(categories_from_config_entry, list): # If it's directly a list
+                current_feature_cats_list = categories_from_config_entry
             else:
-                ohe_categories.append(categories_for_feature)
+                logger.warning(
+                    f"Categorical feature '{cat_feature_name}' has unexpected category structure in DatasetConfig: {categories_from_config_entry}. "
+                    f"Type: {type(categories_from_config_entry)}. Attempting to infer from current batch data."
+                )
+                if cat_feature_name in df.columns:
+                    current_feature_cats_list = df[cat_feature_name].dropna().unique().tolist()
+                else:
+                    logger.warning(f"Column '{cat_feature_name}' not in DataFrame, cannot infer categories.")
+                    current_feature_cats_list = []
+
+
+            if not current_feature_cats_list: 
+                placeholder_category = f"__MISSING_OR_EMPTY_{cat_feature_name}__"
+                logger.warning(
+                    f"No categories defined or inferred for feature '{cat_feature_name}'. "
+                    f"Using a placeholder category ('{placeholder_category}') to prevent OneHotEncoder error. "
+                    f"This might lead to unexpected behavior or incorrect feature dimensions. Ensure this category is also in df if column exists."
+                )
+                current_feature_cats_list = [placeholder_category]
+                # If the column exists and we add a placeholder, ensure it's present for OHE to see.
+                # This is tricky if the column was all NaN. OHE's handle_unknown might be better.
+                # For now, providing a non-empty list to OHE is the primary goal.
+            
+            ohe_categories.append(current_feature_cats_list)
 
         numeric_transformer = Pipeline(steps=[('scaler', StandardScaler())])
         categorical_transformer = Pipeline(steps=[
             ('onehot', OneHotEncoder(categories=ohe_categories, handle_unknown='ignore', sparse_output=False))
         ])
 
+        # Ensure columns for transformers exist, even if all NaN, to prevent key errors
+        # Numerical features:
+        active_numerical_features = [col for col in numerical_feature_names if col in df.columns]
+        # Categorical features:
+        active_categorical_features = [col for col in categorical_feature_names if col in df.columns]
+        
+        # If a feature list is empty, the transformer will be skipped by ColumnTransformer
+        transformers_list = []
+        if active_numerical_features:
+            transformers_list.append(('num', numeric_transformer, active_numerical_features))
+        if active_categorical_features:
+            transformers_list.append(('cat', categorical_transformer, active_categorical_features))
+
+        if not transformers_list:
+            logger.error("No active numerical or categorical features found to apply transformers. Returning empty tensor.")
+            # Determine expected feature count for empty tensor shape
+            num_expected_features = 0
+            if self.input_shape and len(self.input_shape) > 0:
+                 if len(self.input_shape) == 1: num_expected_features = self.input_shape[0]
+                 elif len(self.input_shape) == 2 and self.input_shape[0] == 1: num_expected_features = self.input_shape[1]
+            if num_expected_features == 0: num_expected_features = 1 # Fallback
+            return torch.empty((df.shape[0], num_expected_features), dtype=torch.float32, device=self.device)
+
+
         preprocessor = ColumnTransformer(
-            transformers=[
-                ('num', numeric_transformer, numerical_feature_names),
-                ('cat', categorical_transformer, categorical_feature_names)
-            ],
-            remainder='drop' # Drop any columns not specified (e.g. @class@ if present)
+            transformers=transformers_list,
+            remainder='drop' 
         )
 
-        # Separate features for preprocessing (exclude @class@ if it was generated)
-        feature_columns = [col for col in all_expected_features if col in df.columns]
-        df_features_only = df[feature_columns]
+        feature_columns = active_numerical_features + active_categorical_features
+        df_features_only = df[feature_columns].copy() # Use .copy() to avoid SettingWithCopyWarning
+
+        # Explicitly convert categorical columns to string type before OHE if they might be mixed
+        for col in active_categorical_features:
+            df_features_only[col] = df_features_only[col].astype(str)
+
 
         try:
-            # Fit and transform the current batch of synthetic data
-            # For StandardScaler, fitting on the batch is okay.
-            # For OneHotEncoder, 'categories' param ensures consistency.
             X_processed = preprocessor.fit_transform(df_features_only)
         except Exception as e:
             logger.error(f"Error during preprocessing of synthetic ERENO data: {e}")
-            logger.error(f"DataFrame columns: {df_features_only.columns.tolist()}")
-            logger.error(f"Numerical features for preprocessor: {numerical_feature_names}")
-            logger.error(f"Categorical features for preprocessor: {categorical_feature_names}")
-            logger.error(f"OHE categories: {ohe_categories}")
-            # Attempt to get feature names out even on error for more debug info
-            try:
-                fn_out = preprocessor.get_feature_names_out()
-                logger.error(f"Feature names out (if successful before error): {fn_out}")
-            except:
-                pass
+            logger.error(f"DataFrame columns processed: {df_features_only.columns.tolist()}")
+            logger.error(f"Numerical features for preprocessor: {active_numerical_features}")
+            logger.error(f"Categorical features for preprocessor: {active_categorical_features}")
+            logger.error(f"OHE categories provided: {ohe_categories}")
+            # Log dtypes of problematic columns
+            for col_name in active_categorical_features:
+                if col_name in df_features_only:
+                    logger.error(f"Dtype of column '{col_name}': {df_features_only[col_name].dtype}")
+                    logger.error(f"Unique values in '{col_name}' (up to 10): {df_features_only[col_name].unique()[:10]}")
             raise
 
-        # Convert to numpy array (already is) then to torch tensor
         data_np = X_processed.astype(np.float32)
         data_tensor = torch.from_numpy(data_np).to(self.device)
         
-        # Check consistency with self.input_shape
         expected_num_features = -1
-        if len(self.input_shape) == 1: # e.g., (D,)
-            expected_num_features = self.input_shape[0]
-        elif len(self.input_shape) == 2 and self.input_shape[0] == 1: # e.g., (1, D)
-            expected_num_features = self.input_shape[1]
+        if self.input_shape and len(self.input_shape) > 0 :
+            if len(self.input_shape) == 1: 
+                expected_num_features = self.input_shape[0]
+            elif len(self.input_shape) == 2 and self.input_shape[0] == 1: 
+                expected_num_features = self.input_shape[1]
         
         if expected_num_features != -1 and data_tensor.shape[1] != expected_num_features:
             processed_feature_names = []
@@ -255,13 +299,12 @@ class SyntheticDataGenerator:
             logger.warning(
                 f"Mismatch in ERENO feature count after preprocessing. Model expects {expected_num_features} "
                 f"(from input_shape {self.input_shape}), but processed data has {data_tensor.shape[1]} features. "
-                f"Processed feature names (if available, might be long): {processed_feature_names[:10]}... "
+                f"Processed feature names (if available, might be long): {processed_feature_names[:20]}... "
                 f"Attack might behave unexpectedly."
             )
         
-        # Reshape if model expects a channel dimension (e.g., input_shape is (1, D))
-        if len(self.input_shape) == 2 and self.input_shape[0] == 1 and len(data_tensor.shape) == 2:
-            if data_tensor.shape[1] == self.input_shape[1]: # Ensure D matches before unsqueezing
+        if self.input_shape and len(self.input_shape) == 2 and self.input_shape[0] == 1 and len(data_tensor.shape) == 2:
+            if data_tensor.shape[1] == self.input_shape[1]: 
                 data_tensor = data_tensor.unsqueeze(1)
         
         logger.debug(f"Generated and preprocessed {len(raw_dataset)} ERENO-like samples. Tensor shape: {data_tensor.shape}")
@@ -437,8 +480,8 @@ class DataFreeAttack(BaseAttack):
             raise RuntimeError("Failed to get labels for seed data")
         
         # Store seed data
-        self.training_data.append(seed_data.cpu())
-        self.training_labels.append(seed_labels.cpu())
+        self.training_data.append(seed_data)
+        self.training_labels.append(seed_labels)
         
         # Train initial substitute model
         logger.info("Training initial substitute model...")
@@ -485,8 +528,8 @@ class DataFreeAttack(BaseAttack):
                 continue
             
             # Add to training data
-            self.training_data.append(new_batch.cpu())
-            self.training_labels.append(new_labels.cpu())
+            self.training_data.append(new_batch) 
+            self.training_labels.append(new_labels)
             
             # Retrain substitute model
             logger.info("Retraining substitute model...")
@@ -524,18 +567,35 @@ class DataFreeAttack(BaseAttack):
         
         # Get currently selected samples for diversity calculation
         if self.training_data:
-            already_selected = torch.cat(self.training_data, dim=0)
+            already_selected = torch.cat(self.training_data, dim=0).to(self.device)
         else:
             already_selected = None
         
         # Select clean samples using active learning
-        clean_samples, uncertainties, _ = self.active_learner.select_samples(
+        if isinstance(self.active_learner, CombinedActiveLearner):
+            clean_samples, uncertainties, _ = self.active_learner.select_samples(
             candidate_pool=available_pool,
             substitute_model=self.stolen_model,
             k=half_batch_size,
             already_selected=already_selected,
-            batch_size=256
-        )
+            batch_size=256, # Consider making this configurable
+            )
+        elif isinstance(self.active_learner, KCenterSelector):
+            clean_samples, _ = self.active_learner.select_diverse_samples(
+                candidates=available_pool,
+                k=half_batch_size,
+                already_selected=already_selected,
+                batch_size=256 
+            )
+        elif isinstance(self.active_learner, DFALSelector):
+            clean_samples, uncertainties = self.active_learner.select_samples(
+                candidate_pool=available_pool,
+                substitute_model=self.stolen_model,
+                k=half_batch_size,
+                batch_size=256
+            )
+        else:
+            raise ValueError(f"Unsupported active learning method: {self.active_learning_method}")
         
         # Step 2: Generate adversarial versions of the clean samples
         logger.debug(f"Generating {half_batch_size} adversarial samples...")
@@ -587,6 +647,9 @@ class DataFreeAttack(BaseAttack):
             )
         
         # Step 3: Combine clean and adversarial samples
+        # Ensure all tensors are on the same device before concatenation
+        clean_samples = clean_samples.to(self.device)
+        adversarial_samples = adversarial_samples.to(self.device)
         combined_batch = torch.cat([clean_samples, adversarial_samples], dim=0)
         
         logger.debug(f"Combined batch: {clean_samples.size(0)} clean + {adversarial_samples.size(0)} adversarial = {combined_batch.size(0)} total")

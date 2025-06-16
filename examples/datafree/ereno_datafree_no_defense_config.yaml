@@ -22,6 +22,7 @@ data_params:
     train_filename: "train.arff"  # Name of the training ARFF file
     test_filename: "test.arff"    # Name of the testing ARFF file
     val_split_ratio: 0.2          # Fraction of training data for validation
+    device: mps
   batch_size: 64
   initial_seed_size: 880
 
