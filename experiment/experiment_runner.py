@@ -772,25 +772,29 @@ class ExperimentRunner:
                     logger.warning(f"Skipping Query Patterns plot for {defense_name_str} due to missing normal or attack query feature data.")
 
                 # Detection Over Time
-                cumulative_detections_ts = defense_stats.get('cumulative_detections_ts')
+                cumulative_true_positives_ts = defense_stats.get('cumulative_true_positives_ts')
+                cumulative_false_positives_ts = defense_stats.get('cumulative_false_positives_ts')
                 actual_attack_indices_ts = defense_stats.get('actual_attack_indices_ts')
-                total_hist_queries = len(self.active_defense.query_history) if self.active_defense.store_history else 0
+                total_hist_queries = len(self.active_defense.query_history) if self.active_defense and self.active_defense.store_history else 0
 
 
-                if cumulative_detections_ts is not None and actual_attack_indices_ts is not None:
-                    logger.info(f"Generating Detection Over Time Plot for {defense_name_str}")
+                if cumulative_true_positives_ts is not None and \
+                   cumulative_false_positives_ts is not None and \
+                   actual_attack_indices_ts is not None:
+                    logger.info(f"Generating Detection Performance Over Time Plot for {defense_name_str}")
                     try:
                         detection_viz.plot_detection_over_time(
-                            cumulative_detection_counts=cumulative_detections_ts, 
-                            actual_attack_timesteps=actual_attack_indices_ts, 
+                            cumulative_true_positives=cumulative_true_positives_ts,
+                            cumulative_false_positives=cumulative_false_positives_ts,
+                            actual_attack_timesteps=actual_attack_indices_ts,
                             detection_name=defense_name_str,
                             total_queries_in_history=total_hist_queries,
-                            filename=f"{plot_filename_base}_detection_over_time.png"
+                            filename=f"{plot_filename_base}_detection_performance_over_time.png"
                         )
                     except Exception as e:
-                        logger.error(f"Error plotting Detection Over Time for {defense_name_str}: {e}", exc_info=True)
+                        logger.error(f"Error plotting Detection Performance Over Time for {defense_name_str}: {e}", exc_info=True)
                 else:
-                    logger.warning(f"Skipping Detection Over Time plot for {defense_name_str} due to missing time-series data.")
+                    logger.warning(f"Skipping Detection Performance Over Time plot for {defense_name_str} due to missing time-series data (TP, FP, or attack indices).")
 
                 # L2 Distance Distributions
                 # normal_query_features and attack_query_features already fetched

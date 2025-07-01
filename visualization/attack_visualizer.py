@@ -8,6 +8,7 @@ import random
 from typing import Dict, List, Optional, Tuple, Any
 import re
 
+import skimage as ski
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.decomposition import PCA
@@ -217,16 +218,20 @@ class AttackVisualizer(BaseVisualizer):
                 
                 # Display difference image
                 if original_img is not None:
-                    diff_img = torch.abs(adversarial_img - original_img)
-                    diff_cpu = diff_img.cpu()
-                    if diff_cpu.shape[0] == 1: 
-                        diff_display = diff_cpu.squeeze(0)
-                    elif diff_cpu.ndim == 2:
-                        diff_display = diff_cpu
-                    else: 
-                        raise ValueError(f"Unexpected image shape: {diff_cpu.shape}. Expected (C,H,W) or (H,W).")
+                    # Convert tensors to numpy arrays for skimage
+                    original_np = self.to_numpy(original_img.cpu())
+                    adversarial_np = self.to_numpy(adversarial_img.cpu())
                     
-                    axes[i, 2].imshow(self.to_numpy(diff_display), cmap='hot')
+                    # Handle channel dimension for display
+                    if original_np.ndim == 3 and original_np.shape[0] == 1:
+                        original_np = original_np.squeeze(0)
+                    if adversarial_np.ndim == 3 and adversarial_np.shape[0] == 1:
+                        adversarial_np = adversarial_np.squeeze(0)
+                    
+                    # Use skimage to compare images
+                    diff_rotated = ski.util.compare_images(original_np, adversarial_np, method='diff')
+                    
+                    axes[i, 2].imshow(diff_rotated, cmap='hot')
                     axes[i, 2].set_title(f'Difference\nCurrent Sub Pred: {stolen_pred[0].item()}\nCurrent Orig Pred: {original_pred[0].item()}')
                     axes[i, 2].axis('off')
         
@@ -475,7 +480,7 @@ class AttackVisualizer(BaseVisualizer):
                 stolen_pred_class, _ = stolen_model.predict(adv_input_for_pred)
                 original_pred_class, _ = original_model.predict(adv_input_for_pred)
 
-            plot_title = f"Sample {i+1}: {y_label_text}\\n"
+            plot_title = f"Sample {i+1}: {y_label_text}\n"
             # Ensure predictions are scalar for formatting if they are tensors/arrays
             stolen_pred_item = stolen_pred_class[0].item() if hasattr(stolen_pred_class[0], 'item') else stolen_pred_class[0]
             original_pred_item = original_pred_class[0].item() if hasattr(original_pred_class[0], 'item') else original_pred_class[0]
@@ -485,7 +490,7 @@ class AttackVisualizer(BaseVisualizer):
             if creation_time_pred is not None:
                 # Ensure creation_time_pred is scalar if it's a tensor/array
                 creation_pred_item = creation_time_pred.item() if hasattr(creation_time_pred, 'item') else creation_time_pred
-                plot_title += f"\\nQuery Time Stolen Pred: {creation_pred_item}" 
+                plot_title += f"\nQuery Time Stolen Pred: {creation_pred_item}" 
             
             ax.set_title(plot_title, fontsize=10, va='bottom', y=1.15) # Adjusted y for title
 

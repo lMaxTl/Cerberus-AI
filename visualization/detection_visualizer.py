@@ -403,7 +403,8 @@ class DetectionVisualizer(BaseVisualizer):
     
     def plot_detection_over_time(
         self, 
-        cumulative_detection_counts: Union[np.ndarray, List, torch.Tensor], 
+        cumulative_true_positives: Union[np.ndarray, List, torch.Tensor], 
+        cumulative_false_positives: Union[np.ndarray, List, torch.Tensor],
         actual_attack_timesteps: List[int], 
         detection_name: str, 
         total_queries_in_history: int,
@@ -411,57 +412,75 @@ class DetectionVisualizer(BaseVisualizer):
         **kwargs
     ) -> str:
         """
-        Visualize cumulative detected attacks over time, marking actual attack occurrences.
+        Visualize cumulative true positives and false positives over time, 
+        marking actual attack occurrences.
 
         Args:
-            cumulative_detection_counts: Cumulative count of detected attacks at each timestep.
+            cumulative_true_positives: Cumulative count of correctly detected attack queries.
+            cumulative_false_positives: Cumulative count of benign queries incorrectly flagged as attacks.
             actual_attack_timesteps: List of timesteps (indices) where an attack occurred.
             detection_name: Name of the detection method.
+            total_queries_in_history: The total number of queries made.
             filename: Name of the output file (without path).
-            **kwargs: Additional keyword arguments for plotting (e.g., figsize).
+            **kwargs: Additional keyword arguments for plotting (e.g., figsize, colors).
             
         Returns:
             Path to the saved visualization.
         """
         # Convert to numpy if needed
-        cumulative_counts_np = self.to_numpy(cumulative_detection_counts)
+        ctp_np = self.to_numpy(cumulative_true_positives)
+        cfp_np = self.to_numpy(cumulative_false_positives)
         
-        if cumulative_counts_np.ndim == 0 or cumulative_counts_np.size == 0:
-            raise ValueError("cumulative_detection_counts must be a non-empty 1D array or list.")
-        else:
-            # timesteps should be the number of items in the sorted query history
-            timesteps = np.arange(total_queries_in_history) # Use total_queries_in_history
-            
-            fig, ax = plt.subplots(figsize=kwargs.get('figsize', (12, 6)))
+        if (ctp_np.ndim == 0 or ctp_np.size == 0) or \
+           (cfp_np.ndim == 0 or cfp_np.size == 0) or \
+           (len(ctp_np) != len(cfp_np)):
+            raise ValueError("cumulative_true_positives and cumulative_false_positives must be non-empty 1D arrays or lists of the same length.")
+        
+        fig, ax = plt.subplots(figsize=kwargs.get('figsize', (12, 7)))
+        timesteps = np.arange(len(ctp_np))
+        
+        ax.plot(timesteps, ctp_np, 
+                label='Cumulative True Positives', 
+                color=kwargs.get('tp_color', 'green'), 
+                linewidth=kwargs.get('linewidth', 2))
+        
+        ax.plot(timesteps, cfp_np,
+                label='Cumulative False Positives',
+                color=kwargs.get('fp_color', 'purple'),
+                linewidth=kwargs.get('linewidth', 2),
+                linestyle=kwargs.get('fp_linestyle', '--'))
 
-            # Ensure cumulative_counts_np matches length of timesteps
-            if len(cumulative_counts_np) != total_queries_in_history:
-                logger.warning(f"Length mismatch for detection_over_time: "
-                               f"cumulative_counts ({len(cumulative_counts_np)}) vs "
-                               f"total_queries_in_history ({total_queries_in_history}). Plotting with available counts.")
-                # Plot with the length of cumulative_counts_np if different
-                ax.plot(np.arange(len(cumulative_counts_np)), cumulative_counts_np, 'b-', label='Cumulative Detected Attacks')
-            else:
-                 ax.plot(timesteps, cumulative_counts_np, 'b-', label='Cumulative Detected Attacks')
-
-
-            attack_label_added = False
-            for attack_idx in actual_attack_timesteps: # These are indices from sorted list
-                if 0 <= attack_idx < total_queries_in_history:
-                    label = 'Actual Attack Occurred' if not attack_label_added else None
-                    ax.axvline(x=attack_idx, color='r', linestyle='--', alpha=0.7, label=label)
-                    if not attack_label_added: attack_label_added = True
-                else:
-                    logger.warning(f"Attack timestep index {attack_idx} is out of bounds for total queries in history {total_queries_in_history}.")
-
-            ax.set_title(f'Detection Performance Over Time for {detection_name}')
-            ax.set_xlabel(f'Query Index (Total {total_queries_in_history})')
-            ax.set_ylabel('Cumulative Detected Attacks')
-            if cumulative_counts_np.size > 0 or attack_label_added: ax.legend() # Show legend if there's something to label
-            ax.grid(True, linestyle='--', alpha=0.7)
+        # Mark actual attack periods with background shading
+        if actual_attack_timesteps:
+            sorted_attacks = sorted(list(set(actual_attack_timesteps)))
+            if sorted_attacks:
+                start_block = sorted_attacks[0]
+                # Ensure legend entry for Attack Period is added only once
+                attack_period_label_added = False
+                for i in range(1, len(sorted_attacks)):
+                    if sorted_attacks[i] != sorted_attacks[i-1] + 1:
+                        current_label = 'Attack Period' if not attack_period_label_added else None
+                        ax.axvspan(start_block, sorted_attacks[i-1] + 1, 
+                                   color='lightcoral', alpha=0.3, 
+                                   label=current_label)
+                        if not attack_period_label_added: attack_period_label_added = True
+                        start_block = sorted_attacks[i]
+                # Shade the last block
+                current_label = 'Attack Period' if not attack_period_label_added else None
+                ax.axvspan(start_block, sorted_attacks[-1] + 1, 
+                           color='lightcoral', alpha=0.3, 
+                           label=current_label)
+        
+        ax.set_xlabel(f'Query Index (Total {total_queries_in_history})')
+        ax.set_ylabel('Cumulative Counts')
+        ax.set_title(f'Detection Performance Breakdown Over Time for {detection_name}')
+        ax.legend(loc=kwargs.get('legend_loc', 'best'))
+        ax.grid(True, linestyle='--', alpha=0.7)
+        ax.set_xlim(0, total_queries_in_history) 
+        ax.set_ylim(bottom=0) 
         
         if filename is None:
-            filename = f'{detection_name.replace(" ", "_").lower()}_detection_over_time.png'
+            filename = f'{detection_name.replace(" ", "_").lower()}_detection_performance_breakdown.png'
         return self.save_plot(fig, filename)
     
     def compare_detection_methods(

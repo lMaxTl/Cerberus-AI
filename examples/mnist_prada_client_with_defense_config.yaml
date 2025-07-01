@@ -49,7 +49,8 @@ attack_params:
     cv_folds: 2                  
     data_range: [-0.424, 2.8215]   
     query_budget: 2500           
-    store_query_history: true      
+    store_query_history: true     
+    benign_query_percentage: 0.99 
     # max_query_history: 5000
 
   distributed_attack_manager:

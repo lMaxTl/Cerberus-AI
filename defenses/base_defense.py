@@ -201,7 +201,18 @@ class BaseDefense(DefenseInterface):
 
             if not valid_history:
                 logger.warning("No valid query history items to generate detailed stats.")
-                return stats # Return basic stats if no valid history
+                # Add empty arrays for consistency if no valid history
+                stats['roc_fpr'] = np.array([])
+                stats['roc_tpr'] = np.array([])
+                stats['roc_thresholds'] = np.array([])
+                stats['pr_precision'] = np.array([])
+                stats['pr_recall'] = np.array([])
+                stats['cumulative_true_positives_ts'] = np.array([])
+                stats['cumulative_false_positives_ts'] = np.array([])
+                stats['actual_attack_indices_ts'] = []
+                stats['normal_query_features'] = []
+                stats['attack_query_features'] = []
+                return stats 
 
             # Data for t-SNE and L2 norm plots
             stats['normal_query_features'] = [
@@ -214,17 +225,25 @@ class BaseDefense(DefenseInterface):
             # Data for time-series plot
             query_history_sorted = sorted(valid_history, key=lambda x: x['timestamp'])
             
-            cumulative_detections_ts = []
+            cumulative_true_positives_ts = []
+            cumulative_false_positives_ts = []
             actual_attack_indices_ts = []
-            cumulative_detected_count = 0
+            current_tp = 0
+            current_fp = 0
             for i, query in enumerate(query_history_sorted):
                 if query['is_detected']:
-                    cumulative_detected_count += 1
-                cumulative_detections_ts.append(cumulative_detected_count)
+                    if query['is_attacker_query']:
+                        current_tp += 1
+                    else:
+                        current_fp += 1
+                cumulative_true_positives_ts.append(current_tp)
+                cumulative_false_positives_ts.append(current_fp)
+                
                 if query['is_attacker_query']:
                     actual_attack_indices_ts.append(i) # Store index in sorted list
 
-            stats['cumulative_detections_ts'] = np.array(cumulative_detections_ts)
+            stats['cumulative_true_positives_ts'] = np.array(cumulative_true_positives_ts)
+            stats['cumulative_false_positives_ts'] = np.array(cumulative_false_positives_ts)
             stats['actual_attack_indices_ts'] = actual_attack_indices_ts
 
             # Data for ROC and Precision-Recall curves
