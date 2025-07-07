@@ -514,7 +514,7 @@ class DataFreeAttack(BaseAttack):
             
             # Select new batch of samples
             new_batch = self._select_batch_for_round(available_pool, round_num)
-            # new_batch = self._select_batch_for_round_random(available_pool, round_num)
+            #new_batch = self._select_batch_for_round_random(available_pool, round_num)
 
             if new_batch is None or new_batch.size(0) == 0:
                 logger.warning(f"No samples selected for round {round_num + 1}. Skipping.")
@@ -655,11 +655,11 @@ class DataFreeAttack(BaseAttack):
     
     def _select_batch_for_round_random(self, available_pool: torch.Tensor, round_num: int) -> torch.Tensor:
         """
-        Selects a batch of samples for the current round using random sampling.
+        Selects a batch of samples for the current round using random sampling
+        and generates adversarial examples.
 
         This method provides a baseline by randomly selecting samples from the
-        synthetic data pool, as opposed to the strategic selection involving
-        active learning and adversarial augmentation.
+        synthetic data pool and then creating adversarial versions of half of them.
 
         Args:
             available_pool: The pool of available synthetic data samples.
@@ -667,28 +667,68 @@ class DataFreeAttack(BaseAttack):
                        kept for signature consistency).
 
         Returns:
-            A tensor containing the randomly selected batch of samples.
+            A tensor containing the randomly selected clean and adversarial samples.
         """
-        num_samples_to_select = self.batch_size
+        half_batch_size = self.batch_size // 2
         
-        if available_pool.size(0) < num_samples_to_select:
+        if available_pool.size(0) < half_batch_size:
             logger.warning(
                 f"Available pool size ({available_pool.size(0)}) is smaller than "
-                f"batch size ({num_samples_to_select}). Selecting all available samples."
+                f"half batch size ({half_batch_size}). Selecting all available samples for clean batch."
             )
-            num_samples_to_select = available_pool.size(0)
+            half_batch_size = available_pool.size(0)
 
-        logger.debug(f"Randomly selecting {num_samples_to_select} samples.")
+        logger.debug(f"Randomly selecting {half_batch_size} clean samples.")
         
-        # Generate random indices
-        indices = torch.randperm(available_pool.size(0))[:num_samples_to_select]
+        # Generate random indices for clean samples
+        indices = torch.randperm(available_pool.size(0))[:half_batch_size]
+        clean_samples = available_pool[indices]
         
-        # Select the samples using the indices
-        random_batch = available_pool[indices]
+        # Generate adversarial versions of the clean samples
+        logger.debug(f"Generating {half_batch_size} adversarial samples...")
         
-        logger.debug(f"Selected a random batch of size {random_batch.size(0)}")
+        if not hasattr(self, 'adversarial_augmenter'):            
+            adv_kwargs = {}
+            if self.adversarial_method == "deepfool":
+                adv_kwargs = {
+                    'max_iterations': 50,
+                    'overshoot': 0.02,
+                    'norm_type': 'l2'
+                }
+            self.adversarial_augmenter = create_adversarial_augmenter(
+                method=self.adversarial_method,
+                device=self.device,
+                **adv_kwargs
+            )
         
-        return random_batch
+        target_model_info = self.target_model.get_model_info()
+        data_range = target_model_info.get('data_range', (0.0, 1.0))
+        
+        adversarial_samples = self.adversarial_augmenter.generate_adversarial_samples(
+            substitute_model=self.stolen_model.model,
+            clean_samples=clean_samples,
+            data_range=data_range,
+            feature_metadata=self.feature_metadata
+        )
+
+        for i, x_adv_sample in enumerate(adversarial_samples):
+            with torch.no_grad():
+                adv_pred, _ = self.stolen_model.predict(x_adv_sample)
+                adv_pred_scalar = adv_pred[0].item()
+            self.store_adversarial_example(
+                original_image=clean_samples[i].squeeze(0),
+                adversarial_image=x_adv_sample.squeeze(0),
+                creation_time_prediction=adv_pred_scalar
+            )
+        
+        # Combine clean and adversarial samples
+        clean_samples = clean_samples.to(self.device)
+        adversarial_samples = adversarial_samples.to(self.device)
+        combined_batch = torch.cat([clean_samples, adversarial_samples], dim=0)
+        
+        logger.debug(f"Combined batch: {clean_samples.size(0)} clean + {adversarial_samples.size(0)} adversarial = {combined_batch.size(0)} total")
+        
+        return combined_batch
     
     def _query_target_in_batches(self, data: torch.Tensor, is_seed: bool = False) -> Optional[torch.Tensor]:
         """
@@ -729,35 +769,34 @@ class DataFreeAttack(BaseAttack):
     
     def _train_substitute_model(self) -> None:
         """
-        Train the substitute model on all accumulated data.
+        Trains the substitute model on the currently available labeled data.
         """
         if not self.training_data or not self.training_labels:
-            logger.warning("No training data available for substitute model training")
+            logger.warning("No training data available to train the substitute model.")
             return
-        
-        # Combine all training data
+
+        # Concatenate all collected data and labels
         all_data = torch.cat(self.training_data, dim=0)
         all_labels = torch.cat(self.training_labels, dim=0)
-        
-        # Create dataset and dataloader
-        dataset = TensorDataset(all_data, all_labels)
-        dataloader = DataLoader(
-            dataset,
-            batch_size=128,
+
+        # Ensure data is on CPU before creating DataLoader, especially if pin_memory is used
+        train_dataset = TensorDataset(all_data.cpu(), all_labels.cpu())
+
+        # Create a new DataLoader for the full dataset
+        train_loader = DataLoader(
+            train_dataset,
+            batch_size=self.substitute_model_args.get('batch_size', self.batch_size),
             shuffle=True,
-            pin_memory=True if self.device.type == 'cuda' else False
+            pin_memory=(self.device.type == 'cuda') # Important for performance
         )
-        
-        logger.info(f"Training substitute model on {len(dataset)} samples for {self.epochs_substitute} epochs")
-        
+
         # Train the model
         self.stolen_model.train(
-            dataloader,
+            train_loader,
             num_epochs=self.epochs_substitute,
-            lr=self.lr_substitute
+            lr=self.lr_substitute,
+            verbose=0  # Keep training logs clean
         )
-        
-        logger.debug("Substitute model training completed")
     
     def get_attack_info(self) -> Dict[str, Any]:
         """

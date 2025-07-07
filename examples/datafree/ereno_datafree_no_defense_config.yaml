@@ -1,6 +1,6 @@
 # ERENO DataFree Attack Configuration - No Defense
 experiment_name: "ERENO_DataFree_No_Defense"
-device: "mps"
+device: "cuda"
 
 target_model_params:
   model_name: "ereno_model"
@@ -44,7 +44,7 @@ attack_params:
     total_query_budget: 15000
     seed_percentage: 0.1
     num_rounds: 12
-    batch_size: 150
+    batch_size: 1500
     synthetic_data_size: 75000
     active_learning_method: "dfal_kcenter"
     adversarial_method: "deepfool"
