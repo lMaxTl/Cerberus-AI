@@ -514,7 +514,8 @@ class DataFreeAttack(BaseAttack):
             
             # Select new batch of samples
             new_batch = self._select_batch_for_round(available_pool, round_num)
-            
+            # new_batch = self._select_batch_for_round_random(available_pool, round_num)
+
             if new_batch is None or new_batch.size(0) == 0:
                 logger.warning(f"No samples selected for round {round_num + 1}. Skipping.")
                 continue
@@ -651,6 +652,43 @@ class DataFreeAttack(BaseAttack):
         logger.debug(f"Combined batch: {clean_samples.size(0)} clean + {adversarial_samples.size(0)} adversarial = {combined_batch.size(0)} total")
         
         return combined_batch
+    
+    def _select_batch_for_round_random(self, available_pool: torch.Tensor, round_num: int) -> torch.Tensor:
+        """
+        Selects a batch of samples for the current round using random sampling.
+
+        This method provides a baseline by randomly selecting samples from the
+        synthetic data pool, as opposed to the strategic selection involving
+        active learning and adversarial augmentation.
+
+        Args:
+            available_pool: The pool of available synthetic data samples.
+            round_num: The current round number (unused in this method, but
+                       kept for signature consistency).
+
+        Returns:
+            A tensor containing the randomly selected batch of samples.
+        """
+        num_samples_to_select = self.batch_size
+        
+        if available_pool.size(0) < num_samples_to_select:
+            logger.warning(
+                f"Available pool size ({available_pool.size(0)}) is smaller than "
+                f"batch size ({num_samples_to_select}). Selecting all available samples."
+            )
+            num_samples_to_select = available_pool.size(0)
+
+        logger.debug(f"Randomly selecting {num_samples_to_select} samples.")
+        
+        # Generate random indices
+        indices = torch.randperm(available_pool.size(0))[:num_samples_to_select]
+        
+        # Select the samples using the indices
+        random_batch = available_pool[indices]
+        
+        logger.debug(f"Selected a random batch of size {random_batch.size(0)}")
+        
+        return random_batch
     
     def _query_target_in_batches(self, data: torch.Tensor, is_seed: bool = False) -> Optional[torch.Tensor]:
         """
