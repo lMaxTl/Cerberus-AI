@@ -51,7 +51,7 @@ attack_params:
     hyperparam_search_budget: 20  
     cv_folds: 2                   
     data_range: [-0.424, 2.8215]      
-    query_budget: 15000            
+    query_budget: 3300            
     store_query_history: true 
     # max_query_history: 10000   
 

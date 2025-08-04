@@ -294,12 +294,7 @@ class AdversarialAugmenter:
                 info['overshoot'] = str(self.attack.overshoot)
             if hasattr(self.attack, 'norm_type'):
                 info['norm_type'] = str(self.attack.norm_type)
-        elif isinstance(self.attack, FGSMAttack):
-            if hasattr(self.attack, 'epsilon'):
-                info['epsilon'] = str(self.attack.epsilon)
-            if hasattr(self.attack, 'targeted'):
-                info['targeted'] = str(self.attack.targeted)
-        
+
         return info
 
 
