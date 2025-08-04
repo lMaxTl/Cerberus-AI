@@ -575,11 +575,11 @@ class DataFreeAttack(BaseAttack):
         # Select clean samples using active learning
         if isinstance(self.active_learner, CombinedActiveLearner):
             clean_samples, uncertainties, _ = self.active_learner.select_samples(
-            candidate_pool=available_pool,
-            substitute_model=self.stolen_model,
-            k=half_batch_size,
-            already_selected=already_selected,
-            batch_size=256, # Consider making this configurable
+                candidate_pool=available_pool,
+                substitute_model=self.stolen_model,
+                k=half_batch_size,
+                already_selected=already_selected,
+                batch_size=256, # Consider making this configurable
             )
         elif isinstance(self.active_learner, KCenterSelector):
             clean_samples, _ = self.active_learner.select_diverse_samples(
