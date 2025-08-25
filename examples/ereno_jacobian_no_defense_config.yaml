@@ -1,5 +1,5 @@
 experiment_name: "ERENO_Jacobian_NoDefense"
-device: "cuda" 
+device: "mps" 
 
 # ------------------- Target Model Parameters -------------------
 target_model_params:
@@ -24,7 +24,7 @@ data_params:
     test_filename: "test.arff"    # Name of the testing ARFF file
     val_split_ratio: 0.2          # Fraction of training data for validation
   batch_size: 64
-  initial_seed_size: 880
+  initial_seed_size: 2500
 
 # ------------------- Attack Parameters -------------------
 attack_params:
@@ -42,7 +42,7 @@ attack_params:
       dropout_rate: 0.3
 
   args: 
-    fgsm_epsilon: 0.05         
+    fgsm_epsilon: 0.3         
     epochs_substitute: 38     
     lr_substitute: 0.001      
     store_query_history: true

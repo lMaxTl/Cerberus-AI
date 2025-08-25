@@ -7,3 +7,4 @@ to protect against model stealing attacks.
 from .prada_defense import PradaDefense
 from .prada_client_defense import PradaClientDefense
 from .fdinet_defense import FDINetDefense
+from .cluster_defense import ClusterDefense

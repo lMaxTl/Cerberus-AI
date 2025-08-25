@@ -1,0 +1,119 @@
+experiment_name: "MNIST_PRADA_ClusterDefense"
+device: "cuda"  # or "cpu"
+
+# ------------------- Target Model Parameters -------------------
+target_model_params:
+  model_name: "mnist_model"
+  args:
+    input_shape: [1, 32, 32]
+    num_classes: 10
+  train_new: true
+  training_epochs: 3 
+  model_filename: "target_mnist_for_prada_defense_test.pth"
+  verbose: 1
+
+# ------------------- Data Parameters -------------------
+data_params:
+  dataset_type: "mnist_dataset"
+  
+  args:
+    data_path: "./data"
+    validation_split: 0.1
+    download: true
+    normalize: true
+    resize: true
+    target_size: [32, 32]
+  batch_size: 128
+  initial_seed_size: 100 
+
+# ------------------- Attack Parameters -------------------
+attack_params:
+  attack_type: "prada_attack"
+  attack_name: "PRADA_MNIST_Extraction"
+
+  substitute_model_params:
+    model_name: "mnist_model"
+    module: "models.mnist_model"
+    class_name: "MNISTModel"
+    args:
+      input_shape: [1, 32, 32]
+      num_classes: 10
+
+  args:
+    num_duplication_rounds: 2
+    expansion_factor: 4
+    epsilon_mifgsm: 0.3
+    num_iter_mifgsm: 60
+    alpha_mifgsm: 0.0125
+    mifgsm_decay: 1.0
+    hyperparam_search_budget: 20
+    cv_folds: 2                    
+    data_range: [-0.424, 2.8215]  
+    query_budget: 2500            
+    store_query_history: true
+    benign_query_percentage: 0.9      
+    # max_query_history: 5000
+
+  distributed_attack_manager:
+    num_clients: 400 
+    # coordination_strategy: "round_robin"
+
+# ------------------- Defense Parameters -------------------
+defense_params:
+  enabled: true
+  defense_type: "cluster_defense"
+  args:
+    rf_model_path: "notebooks/rf_full.joblib"
+    detection_threshold: 0.5
+    max_history: 5000000
+    kmeans_k_max: 10
+    window_switch: 10
+
+# ------------------- Phases -------------------
+phases:
+  initial_benign_queries:
+    type: "benign_simulation"
+    enabled: true
+    name: "InitialBenignTraffic" 
+    num_clients: 3
+    num_fixed_queries: 500 
+    coordination_strategy: "round_robin"
+
+  attack:
+    type: "attack"
+    enabled: true
+    evaluate: true 
+
+  post_attack_benign_queries:
+    type: "benign_simulation"
+    enabled: true
+    name: "PostAttackBenignTraffic" 
+    num_clients: 4
+    num_fixed_queries: 500 
+
+# ------------------- Visualization (optional) -------------------
+visualization:
+  enabled: true
+  attack_visualizer:
+    type: "attack_visualizer"
+    args:
+      max_plot_queries_umap: 200
+      max_plot_benign_queries_umap: 200
+      umap_gif_frame_interval: 150
+      max_plot_queries_animation: 100 
+      max_plot_benign_queries_gif: 100
+  
+  model_comparison_visualizer:
+    type: "model_comparison_visualizer"
+    args:
+      max_reference_samples: 300
+  
+  defense_visualizer:
+    type: "detection_visualizer"
+    args:
+      output_dir: "visualizations"
+
+# ------------------- Export Parameters -------------------
+export_formats: ["json", "csv"]
+
+

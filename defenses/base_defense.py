@@ -54,7 +54,19 @@ class BaseDefense(DefenseInterface):
         self.store_history = kwargs.get('store_history', False)
         self.max_history_size = kwargs.get('max_history_size', sys.maxsize)
         
+        # Last model outputs (for defenses that need logits/probabilities)
+        self._last_predictions: Optional[torch.Tensor] = None
+        self._last_probabilities: Optional[torch.Tensor] = None
+        
         logger.info(f"Initialized {self.defense_name} defense on {self.device}")
+    
+    def set_last_outputs(self, predictions: Optional[torch.Tensor], probabilities: Optional[torch.Tensor]) -> None:
+        """
+        Allows the caller to provide the most recent model outputs (logits or class scores)
+        and optional probability vectors for use in the next monitor_query call.
+        """
+        self._last_predictions = predictions
+        self._last_probabilities = probabilities
     
     def monitor_query(self, input_data: torch.Tensor, predicted_class: int, is_attacker_query: bool) -> bool:
         """
@@ -131,7 +143,7 @@ class BaseDefense(DefenseInterface):
             A detection score (float) indicating the likelihood of an attack
         """
         raise NotImplementedError("Subclasses must implement _detect_attack()")
-
+    
     def get_detection_state(self) -> bool:
         """
         Returns the current overall detection state.
@@ -268,7 +280,6 @@ class BaseDefense(DefenseInterface):
                 stats['roc_tpr'] = np.array([0, 1]) # Default non-informative
                 stats['pr_precision'] = np.array([0,1])
                 stats['pr_recall'] = np.array([1,0])
-
 
         # Add overall precision, recall, F1 score (based on the fixed self.detection_threshold)
         tp = self.true_positives
