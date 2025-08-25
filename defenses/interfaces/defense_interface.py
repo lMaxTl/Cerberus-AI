@@ -115,3 +115,10 @@ class DefenseInterface(ABC):
             int: Total number of queries detected as part of an attack
         """
         pass
+
+    @abstractmethod
+    def set_last_outputs(self, predictions: Optional[torch.Tensor], probabilities: Optional[torch.Tensor]) -> None:
+        """
+        Sets the last outputs of the defense mechanism.
+        """
+        pass

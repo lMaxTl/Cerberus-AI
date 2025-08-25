@@ -113,6 +113,25 @@ class DefendedModel(ModelInterface):
                     logger.error(f"Unerwartete Form für predicted_classes_for_defense_cpu: {predicted_classes_for_defense_cpu.shape}. Überspringe Monitoring für Sample {i}.")
                     continue
 
+                # Provide last outputs to the defense (per-sample) before monitoring
+                try:
+                    pred_single = None
+                    probs_single = None
+                    if predictions_tensor is not None:
+                        if num_samples == 1 and predictions_tensor.ndim == 0:
+                            pred_single = predictions_tensor.detach()
+                        elif predictions_tensor.ndim == 1:
+                            pred_single = predictions_tensor[i].detach()
+                        elif predictions_tensor.ndim == 2:
+                            pred_single = predictions_tensor[i:i+1].detach()
+                    if probabilities_tensor is not None and isinstance(probabilities_tensor, torch.Tensor):
+                        if probabilities_tensor.ndim >= 1:
+                            # keep (1, C) shape if available
+                            probs_single = probabilities_tensor[i:i+1].detach()
+                    self._defense.set_last_outputs(pred_single, probs_single)
+                except Exception as e:
+                    logger.debug(f"DefendedModel: set_last_outputs failed for sample {i}: {e}")
+
                 self._defense.monitor_query(single_input_cpu, int(predicted_class_scalar), is_attacker_query)
 
                 # The logic if an attack was globally detected and what happens next,
