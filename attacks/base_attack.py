@@ -97,6 +97,12 @@ class BaseAttack(AttackInterface):
         # Performance metrics
         self.metrics = {}
 
+        # Rolling history for online PCA/cluster features (align with live defense)
+        self._flat_history: List[np.ndarray] = []
+        self._cluster_assignments: List[int] = []
+        self._kmeans_k_max: int = 8
+        self._window_switch: int = 10
+
         if self.benign_query_percentage > 0 and self.benign_user_validation_loader is not None:
             self.benign_user = BenignUser(
                 validation_loader=self.benign_user_validation_loader,
@@ -196,6 +202,80 @@ class BaseAttack(AttackInterface):
             'query_type': query_type,
             'inputs': inputs.cpu().clone()
         }
+
+    def _update_and_compute_cluster_features(self, flat_vec: np.ndarray) -> Dict[str, Any]:
+        """
+        Updates rolling flat history and computes PCA(2D)/KMeans-like cluster features
+        based on all history so far, returning features for the current point.
+        Mirrors the online logic used by defenses.
+        """
+        feats: Dict[str, Any] = {}
+        try:
+            # Update history
+            try:
+                self._flat_history.append(np.asarray(flat_vec, dtype=np.float32))
+            except Exception:
+                return {}
+            if len(self._flat_history) > self.max_query_history:
+                self._flat_history = self._flat_history[-self.max_query_history:]
+                self._cluster_assignments = self._cluster_assignments[-self.max_query_history:]
+
+            n = len(self._flat_history)
+            if n == 0:
+                return {}
+            X = np.stack(self._flat_history, axis=0)
+            mean_vec = np.mean(X, axis=0)
+            Xc = X - mean_vec
+            # PCA via SVD
+            try:
+                U, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+            except Exception:
+                return {}
+            comps = Vt[:2].T if Vt.shape[0] >= 2 else Vt.T
+            Z = Xc.dot(comps) if comps.shape[1] == 2 else np.pad(Xc.dot(comps), ((0,0),(0, 2 - comps.shape[1])), mode='constant')
+
+            # KMeans-like clustering in Z
+            k = max(2, min(self._kmeans_k_max, n))
+            rng = np.random.default_rng(0)
+            init_idx = rng.choice(np.arange(n), size=k, replace=False)
+            centroids = Z[init_idx].copy()
+            for _ in range(5):
+                dists = ((Z[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
+                assign = np.argmin(dists, axis=1)
+                for j in range(k):
+                    mj = assign == j
+                    if np.any(mj):
+                        centroids[j] = Z[mj].mean(axis=0)
+
+            dists = ((Z[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
+            nearest = np.argmin(dists, axis=1)
+            min_dist = np.take_along_axis(dists, nearest[:, None], axis=1).squeeze(1)
+            d_sorted = np.sort(dists, axis=1)
+            second_dist = d_sorted[:, 1] if d_sorted.shape[1] > 1 else d_sorted[:, 0]
+
+            # Switch features
+            i = n - 1
+            self._cluster_assignments.append(int(nearest[i]))
+            if len(self._cluster_assignments) > self.max_query_history:
+                self._cluster_assignments = self._cluster_assignments[-self.max_query_history:]
+            last_switch = 1 if len(self._cluster_assignments) >= 2 and self._cluster_assignments[-1] != self._cluster_assignments[-2] else 0
+            w = min(self._window_switch, len(self._cluster_assignments))
+            window_switches = 0
+            for t in range(1, w):
+                if self._cluster_assignments[-t] != self._cluster_assignments[-t-1]:
+                    window_switches += 1
+            switch_rate = window_switches / float(w) if w > 0 else 0.0
+
+            feats['pca_x'] = float(Z[i, 0])
+            feats['pca_y'] = float(Z[i, 1])
+            feats['cluster_id'] = int(nearest[i])
+            feats['dist_to_centroid'] = float(min_dist[i])
+            feats['second_dist'] = float(second_dist[i])
+            feats['switch'] = int(last_switch)
+            feats['switch_rate_w10'] = float(switch_rate)
+            return feats
+        except Exception:
+            return {}
     
     def steal_model(self) -> BaseModel:
         """
@@ -304,6 +384,15 @@ class BaseAttack(AttackInterface):
                             out_feats = self._compute_output_features(predictions=pred, probabilities=conf)
                             if out_feats:
                                 entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = current_input_sample.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}': Scheduled 'attack', but no original attack inputs left. Skipping.")
@@ -326,6 +415,15 @@ class BaseAttack(AttackInterface):
                             out_feats = self._compute_output_features(predictions=benign_pred, probabilities=benign_conf)
                             if out_feats:
                                 entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = benign_sample_cpu.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}': Scheduled 'benign', but BenignUser failed to provide a sample. Skipping.")
@@ -364,15 +462,23 @@ class BaseAttack(AttackInterface):
             self.query_count += num_original_attack_queries # Increment by the batch size
             
             if self.store_query_history:
-                self.query_history.append(
-                    self._create_enhanced_query_entry(
-                        inputs=original_attack_inputs,
-                        query_type='attack_batch_direct',
-                        query_time=time.time() - query_processing_start_time,
-                        outputs_shape=predictions.shape if predictions is not None else 'None',
-                        distributed=False
-                    )
+                # Create entry per-batch; also update rolling features with the whole batch
+                entry = self._create_enhanced_query_entry(
+                    inputs=original_attack_inputs,
+                    query_type='attack_batch_direct',
+                    query_time=time.time() - query_processing_start_time,
+                    outputs_shape=predictions.shape if predictions is not None else 'None',
+                    distributed=False
                 )
+                try:
+                    x_cpu = original_attack_inputs.detach().cpu().numpy()
+                    flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                    cluster_feats = self._update_and_compute_cluster_features(flat)
+                    if cluster_feats:
+                        entry.setdefault('features', {}).update(cluster_feats)
+                except Exception:
+                    pass
+                self.query_history.append(entry)
                 if len(self.query_history) > self.max_query_history:
                     self.query_history = self.query_history[-self.max_query_history:]
             return predictions, confidences
@@ -454,6 +560,15 @@ class BaseAttack(AttackInterface):
                             out_feats = self._compute_output_features(predictions=pred, probabilities=conf)
                             if out_feats:
                                 entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = current_input_sample.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'attack', but no original inputs left. Skipping.")
@@ -477,6 +592,15 @@ class BaseAttack(AttackInterface):
                             out_feats = self._compute_output_features(predictions=benign_pred, probabilities=benign_conf)
                             if out_feats:
                                 entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = benign_sample_cpu.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'benign', but BenignUser failed to provide sample. Skipping.")
@@ -516,15 +640,22 @@ class BaseAttack(AttackInterface):
             self.query_count += num_original_attack_queries 
             
             if self.store_query_history:
-                self.query_history.append(
-                    self._create_enhanced_query_entry(
-                        inputs=original_attack_inputs,
-                        query_type='attack_batch_distributed',
-                        query_time=time.time() - query_processing_start_time,
-                        outputs_shape=predictions.shape if predictions is not None else 'None',
-                        distributed=True
-                    )
+                entry = self._create_enhanced_query_entry(
+                    inputs=original_attack_inputs,
+                    query_type='attack_batch_distributed',
+                    query_time=time.time() - query_processing_start_time,
+                    outputs_shape=predictions.shape if predictions is not None else 'None',
+                    distributed=True
                 )
+                try:
+                    x_cpu = original_attack_inputs.detach().cpu().numpy()
+                    flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                    cluster_feats = self._update_and_compute_cluster_features(flat)
+                    if cluster_feats:
+                        entry.setdefault('features', {}).update(cluster_feats)
+                except Exception:
+                    pass
+                self.query_history.append(entry)
                 if len(self.query_history) > self.max_query_history:
                     self.query_history = self.query_history[-self.max_query_history:]
             return predictions, confidences
@@ -809,11 +940,20 @@ class BaseAttack(AttackInterface):
                 except Exception:
                     dataset['inputs'].append(None)
 
-        # Compute cluster/trajectory features via helper
-        features, centroids_list = self._compute_cluster_trajectory_features(flat_vectors)
+        # Prefer per-query online features
+        features: List[Dict[str, Any]] = []
+        any_online = any('features' in q for q in self.query_history)
+        if any_online:
+            for q in self.query_history:
+                f = q.get('features', {})
+                features.append(dict(f))
+        else:
+            logger.error(
+                "No online per-query cluster/trajectory features captured in query history; "
+                "Features will be empty for all entries."
+            )
+            features = [{} for _ in self.query_history]
         dataset['features'] = features
-        if centroids_list is not None:
-            dataset['metadata']['pca_centroids'] = centroids_list
 
         # Merge output/logit features (if any) into per-sample features
         try:
@@ -830,81 +970,5 @@ class BaseAttack(AttackInterface):
 
         logger.info(f"Exported minimal dataset to {json_path} and tensors to {tensors_dir}")
         return dataset
-
-    def _compute_cluster_trajectory_features(self, flat_vectors: List[Optional[np.ndarray]]) -> Tuple[List[Dict[str, Any]], Optional[List[List[float]]]]:
-        """
-        Computes simple PCA(2D) projections and KMeans-like clusters to derive
-        cluster/trajectory features per query based on flattened input tensors.
-        Returns a tuple (features_per_query, centroids_as_list_or_None).
-        """
-        n = len(flat_vectors)
-        features: List[Dict[str, Any]] = []
-        if n <= 1:
-            return [{} for _ in range(n)], None
-        try:
-            # determine reference dimensionality
-            ref_dim = None
-            for v in flat_vectors:
-                if v is not None:
-                    ref_dim = v.shape[0]
-                    break
-            if ref_dim is None:
-                return [{} for _ in range(n)], None
-            X = np.zeros((n, ref_dim), dtype=np.float32)
-            valid_mask = np.zeros(n, dtype=bool)
-            for i, v in enumerate(flat_vectors):
-                if v is not None and v.shape[0] == ref_dim:
-                    X[i] = v
-                    valid_mask[i] = True
-            if not valid_mask.any():
-                return [{} for _ in range(n)], None
-            mean_vec = X[valid_mask].mean(axis=0)
-            X_centered = X - mean_vec
-            # PCA via SVD
-            U, S, Vt = np.linalg.svd(X_centered[valid_mask], full_matrices=False)
-            comps = Vt[:2].T if Vt.shape[0] >= 2 else Vt.T
-            Z_valid = X_centered[valid_mask].dot(comps)
-            # Place back into full array
-            Z = np.zeros((n, 2), dtype=np.float32)
-            Z[valid_mask] = Z_valid if Z_valid.shape[1] == 2 else np.pad(Z_valid, ((0,0),(0, 2 - Z_valid.shape[1])), mode='constant')
-            # Simple KMeans init and few iterations
-            k = max(2, min(8, int(valid_mask.sum())))
-            rng = np.random.default_rng(0)
-            init_idx = rng.choice(np.where(valid_mask)[0], size=k, replace=False)
-            centroids = Z[init_idx].copy()
-            for _ in range(10):
-                dists = ((Z[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
-                assign = np.argmin(dists, axis=1)
-                for j in range(k):
-                    m = assign == j
-                    if np.any(m):
-                        centroids[j] = Z[m].mean(axis=0)
-            dists = ((Z[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
-            nearest = np.argmin(dists, axis=1)
-            min_dist = np.take_along_axis(dists, nearest[:, None], axis=1).squeeze(1)
-            d_sorted = np.sort(dists, axis=1)
-            second_dist = d_sorted[:, 1] if d_sorted.shape[1] > 1 else d_sorted[:, 0]
-            # Trajectory
-            window = 10
-            switches = np.zeros(n, dtype=np.int32)
-            switch_rate = np.zeros(n, dtype=np.float32)
-            for i in range(1, n):
-                switches[i] = 1 if nearest[i] != nearest[i-1] else 0
-                start = max(0, i - window + 1)
-                switch_rate[i] = switches[start:i+1].mean()
-            for i in range(n):
-                features.append({
-                    'pca_x': float(Z[i, 0]),
-                    'pca_y': float(Z[i, 1]),
-                    'cluster_id': int(nearest[i]),
-                    'dist_to_centroid': float(min_dist[i]),
-                    'second_dist': float(second_dist[i]),
-                    'switch': int(switches[i]),
-                    'switch_rate_w10': float(switch_rate[i])
-                })
-            return features, centroids.tolist()
-        except Exception as e:
-            logger.warning(f"Cluster/trajectory feature computation failed: {e}")
-            return [{} for _ in range(n)], None
 
 

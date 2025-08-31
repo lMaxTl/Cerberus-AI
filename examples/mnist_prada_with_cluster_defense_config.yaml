@@ -49,9 +49,9 @@ attack_params:
     hyperparam_search_budget: 20
     cv_folds: 2                    
     data_range: [-0.424, 2.8215]  
-    query_budget: 2500            
+    query_budget: 250            
     store_query_history: true
-    benign_query_percentage: 0.9      
+    #benign_query_percentage: 0.9      
     # max_query_history: 5000
 
   distributed_attack_manager:
@@ -68,6 +68,8 @@ defense_params:
     max_history: 5000000
     kmeans_k_max: 10
     window_switch: 10
+    store_history: true
+    max_history_size: 200000
 
 # ------------------- Phases -------------------
 phases:
@@ -82,7 +84,7 @@ phases:
   attack:
     type: "attack"
     enabled: true
-    evaluate: true 
+    evaluate: false 
 
   post_attack_benign_queries:
     type: "benign_simulation"
@@ -94,24 +96,9 @@ phases:
 # ------------------- Visualization (optional) -------------------
 visualization:
   enabled: true
-  attack_visualizer:
-    type: "attack_visualizer"
-    args:
-      max_plot_queries_umap: 200
-      max_plot_benign_queries_umap: 200
-      umap_gif_frame_interval: 150
-      max_plot_queries_animation: 100 
-      max_plot_benign_queries_gif: 100
-  
-  model_comparison_visualizer:
-    type: "model_comparison_visualizer"
-    args:
-      max_reference_samples: 300
-  
+ 
   defense_visualizer:
     type: "detection_visualizer"
-    args:
-      output_dir: "visualizations"
 
 # ------------------- Export Parameters -------------------
 export_formats: ["json", "csv"]

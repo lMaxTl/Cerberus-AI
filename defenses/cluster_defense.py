@@ -43,8 +43,9 @@ class ClusterDefense(BaseDefense):
         # Load RF model
         self.rf_model = None
         self.rf_feature_names: List[str] = [
-            'timestamp', 'pca_x', 'pca_y', 'cluster_id', 'dist_to_centroid', 'second_dist', 'switch', 'switch_rate_w10',
-            'predicted_class', 'top1_prob', 'top1_class', 'top2_prob', 'margin', 'entropy', 'energy'
+            'timestamp', 'predicted_class', 'top1_prob', 'top1_class', 'top2_prob',
+            'margin', 'entropy', 'energy', 'pca_x', 'pca_y', 'cluster_id',
+            'dist_to_centroid', 'second_dist', 'switch', 'switch_rate_w10'
         ]
         try:
             import joblib  # local import to avoid hard dependency if not used
