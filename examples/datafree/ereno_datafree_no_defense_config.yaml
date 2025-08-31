@@ -1,6 +1,6 @@
 # ERENO DataFree Attack Configuration - No Defense
 experiment_name: "ERENO_DataFree_No_Defense"
-device: "mps"
+device: "cuda"
 
 target_model_params:
   model_name: "ereno_model"
@@ -44,7 +44,7 @@ attack_params:
     total_query_budget: 15000
     seed_percentage: 0.1
     num_rounds: 12
-    batch_size: 150
+    batch_size: 200
     synthetic_data_size: 75000
     active_learning_method: "dfal_kcenter"
     adversarial_method: "deepfool"
@@ -66,15 +66,15 @@ phases:
     evaluate: true
 
 visualization:
-  enabled: true 
+  enabled: false 
   attack_visualizer:
     type: "attack_visualizer" 
     args:
       max_plot_queries_umap: 50000
       max_plot_benign_queries_umap: 50000
       umap_gif_frame_interval: 100
-      max_plot_queries_gif: 20000
-      max_plot_benign_queries_gif: 20000
+      max_plot_queries_gif: 2000
+      max_plot_benign_queries_gif: 2000
   model_comparison_visualizer:
     type: "model_comparison_visualizer"
     args: {}
