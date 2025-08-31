@@ -24,7 +24,7 @@ data_params:
     test_filename: "test.arff"    # Name of the testing ARFF file
     val_split_ratio: 0.2          # Fraction of training data for validation
   batch_size: 64
-  initial_seed_size: 880
+  initial_seed_size: 1500
 
 # ------------------- Attack Parameters -------------------
 attack_params:
@@ -42,7 +42,7 @@ attack_params:
       dropout_rate: 0.3
 
   args: # Spezifische Argumente für den PradaAttack Konstruktor
-    num_duplication_rounds: 2
+    num_duplication_rounds: 5
     expansion_factor: 4            # k=4 für targeted variants
     epsilon_mifgsm: 0.3        
     num_iter_mifgsm: 60      
@@ -51,7 +51,7 @@ attack_params:
     hyperparam_search_budget: 20  
     cv_folds: 2                   
     data_range: [-0.424, 2.8215]      
-    query_budget: 2500            
+    query_budget: 3300            
     store_query_history: true 
     # max_query_history: 10000   
 
