@@ -48,6 +48,7 @@ attack_params:
     lr_substitute: 0.001       # Lernrate für das Ersatzmodell
     # kwargs aus BaseAttack (optional)
     store_query_history: true
+    benign_query_percentage: 0.9
     # max_query_history: 5000
 
   distributed_attack_manager: # Konfiguration für verteilten Angriff (optional)
@@ -65,22 +66,36 @@ defense_params:
 
 # ------------------- Experiment Phases -------------------
 phases:
-  attack:
-    type: "attack" # Typ der Phase, verweist auf die Phasenklasse
+  initial_benign_queries:
+    type: "benign_simulation"
     enabled: true
-    evaluate: true # Ob nach der Attack-Phase eine Evaluation des gestohlenen Modells erfolgen soll
+    name: "InitialBenignTraffic" 
+    num_clients: 3
+    num_fixed_queries: 500 
+    coordination_strategy: "round_robin"
+
+  attack:
+    type: "attack"
+    enabled: true
+    evaluate: true
+
+  post_attack_benign_queries:
+    type: "benign_simulation"
+    enabled: true
+    name: "PostAttackBenignTraffic" 
+    num_clients: 4
+    num_fixed_queries: 500 
   
-  # Beispiel für eine benign simulation phase (optional)
-  #benign_traffic:
-  #  type: "benign_simulation"
-  #  enabled: true
-  #  num_clients: 2
-  #  num_fixed_queries: 1000 # Oder num_queries_ratio_to_attack: 0.5
-  #  coordination_strategy: "round_robin"
+  # Phase 3: Dataset generation for ML training
+  dataset_generation:
+    type: "dataset_generation"
+    enabled: true
+    config:
+      output_path: "output/attack_detection_dataset"
 
 # ------------------- Visualization Parameters -------------------
 visualization:
-  enabled: true # Globale Aktivierung der Visualisierung
+  enabled: false # Globale Aktivierung der Visualisierung
   # Konfiguration für spezifische Visualizer (optional, Defaults werden verwendet, wenn nicht angegeben)
   attack_visualizer:
     type: "attack_visualizer" # Muss in der visualizer_registry registriert sein

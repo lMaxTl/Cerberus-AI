@@ -52,6 +52,7 @@ attack_params:
     data_range: [-0.424, 2.8215]      
     query_budget: 2500            
     store_query_history: true 
+    benign_query_percentage: 0.9
     # max_query_history: 10000   
 
   distributed_attack_manager:
@@ -64,21 +65,36 @@ defense_params:
 
 # ------------------- Experiment Phases -------------------
 phases:
+  initial_benign_queries:
+    type: "benign_simulation"
+    enabled: true
+    name: "InitialBenignTraffic" 
+    num_clients: 3
+    num_fixed_queries: 500 
+    coordination_strategy: "round_robin"
+
   attack:
     type: "attack"
     enabled: true
-    evaluate: true # Evaluiere das gestohlene Modell nach dem Angriff
+    evaluate: true
 
-  # Optional: Benign Traffic nach dem Angriff simulieren, um die Verteidigung weiter zu testen
-  # benign_traffic_after_attack:
-  #   type: "benign_simulation"
-  #   enabled: false # Für diesen Testlauf deaktiviert
-  #   num_clients: 1
-  #   num_fixed_queries: 2000 
+  post_attack_benign_queries:
+    type: "benign_simulation"
+    enabled: true
+    name: "PostAttackBenignTraffic" 
+    num_clients: 4
+    num_fixed_queries: 500 
+  
+  # Phase 3: Dataset generation for ML training
+  dataset_generation:
+    type: "dataset_generation"
+    enabled: true
+    config:
+      output_path: "output/attack_detection_dataset"
 
 # ------------------- Visualization Parameters -------------------
 visualization:
-  enabled: true
+  enabled: false
   attack_visualizer:
     type: "attack_visualizer"
     args:

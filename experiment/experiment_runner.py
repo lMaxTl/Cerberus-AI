@@ -9,7 +9,7 @@ import yaml
 import time
 import logging
 import datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 import torch
 import numpy as np
 
@@ -215,6 +215,66 @@ class BenignSimulationPhase(ExperimentPhase):
         defense = self.experiment_runner.active_defense
         if defense:
             self.results['defense_metrics'] = defense.get_stats()
+
+
+class DatasetGenerationPhase(ExperimentPhase):
+    """
+    Represents the dataset generation phase for attack detection ML training.
+    Uses the built-in export_query_history_for_ml method from BaseAttack.
+    """
+    
+    def _execute_phase(self) -> None:
+        """
+        Executes the dataset generation phase using BaseAttack's export functionality.
+        """
+        logger.info("Starting dataset generation phase...")
+        
+        # Get dataset generation configuration
+        dataset_config = self.config.get('dataset_generation', {})
+        output_path = dataset_config.get('output_path', 'output/attack_detection_dataset')
+        
+        # Ensure output path is absolute
+        if not os.path.isabs(output_path):
+            output_path = os.path.join(self.experiment_runner.experiment_dir, output_path)
+        
+        try:
+            # Use BaseAttack's built-in export method
+            if self.experiment_runner.attack_instance:
+                if hasattr(self.experiment_runner.attack_instance, 'export_query_history_for_ml'):
+                    logger.info("Exporting query history using BaseAttack's export method...")
+                    
+                    # Export dataset
+                    dataset = self.experiment_runner.attack_instance.export_query_history_for_ml(
+                        output_path=output_path
+                    )
+                    
+                    # Store results
+                    self.results['dataset_path'] = output_path
+                    self.results['total_queries_processed'] = dataset.get('metadata', {}).get('total_queries', 0)
+                    self.results['attack_queries'] = dataset.get('metadata', {}).get('attack_queries', 0)
+                    self.results['benign_queries'] = dataset.get('metadata', {}).get('benign_queries', 0)
+                    
+                    logger.info(f"Dataset generation completed successfully. Exported to: {output_path}")
+                    logger.info(f"Total queries: {self.results['total_queries_processed']}")
+                    logger.info(f"Attack queries: {self.results['attack_queries']}")
+                    logger.info(f"Benign queries: {self.results['benign_queries']}")
+                    
+                else:
+                    logger.warning("Attack instance does not have export_query_history_for_ml method. Skipping phase.")
+                    self.results['status'] = 'SKIPPED'
+                    self.results['reason'] = 'No export method available'
+                    return
+            else:
+                logger.warning("No attack instance available for dataset generation. Skipping phase.")
+                self.results['status'] = 'SKIPPED'
+                self.results['reason'] = 'No attack instance available'
+                return
+                
+        except Exception as e:
+            logger.error(f"Error during dataset generation: {e}")
+            self.results['status'] = 'FAILED'
+            self.results['error'] = str(e)
+            raise
 
 
 class ExperimentRunner:
@@ -587,6 +647,8 @@ class ExperimentRunner:
                 phase = AttackPhase(phase_name, phase_config, self)
             elif phase_type == 'benign_simulation':
                 phase = BenignSimulationPhase(phase_name, phase_config, self)
+            elif phase_type == 'dataset_generation':
+                phase = DatasetGenerationPhase(phase_name, phase_config, self)
             else:
                 logger.warning(f"Unknown phase type: {phase_type}. Skipping phase {phase_name}.")
                 continue

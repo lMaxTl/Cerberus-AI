@@ -11,6 +11,9 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple, Type
 import torch
+import json
+import os
+import numpy as np
 from torch.utils.data import DataLoader
 
 from attacks.interfaces.attack_interface import AttackInterface
@@ -88,8 +91,17 @@ class BaseAttack(AttackInterface):
         self.store_query_history = kwargs.get('store_query_history', False)
         self.max_query_history = kwargs.get('max_query_history', sys.maxsize) 
         
+        # NEW: Query sequence tracking for attack detection
+        self.query_sequence_counter = 0
+        
         # Performance metrics
         self.metrics = {}
+
+        # Rolling history for online PCA/cluster features (align with live defense)
+        self._flat_history: List[np.ndarray] = []
+        self._cluster_assignments: List[int] = []
+        self._kmeans_k_max: int = 8
+        self._window_switch: int = 10
 
         if self.benign_query_percentage > 0 and self.benign_user_validation_loader is not None:
             self.benign_user = BenignUser(
@@ -100,9 +112,170 @@ class BaseAttack(AttackInterface):
             )
         else:
             self.benign_user = None
+
+
+    def _get_query_sequence_id(self) -> int:
+        """
+        Returns the next query sequence ID for tracking query patterns.
         
-        logger.info(f"Initialized {self.attack_name} targeting {target_model.get_model_info().get('model_name', 'Unknown')} "
-                   f"with substitute {self.substitute_model_class.__name__} on device {self.device}")
+        Returns:
+            Next sequence ID
+        """
+        self.query_sequence_counter += 1
+        return self.query_sequence_counter
+
+    def _get_client_id(self) -> str:
+        """
+        Returns the client ID for distributed attacks or 'local' for local attacks.
+        
+        Returns:
+            Client ID string
+        """
+        if self.distributed_attack_manager and hasattr(self.distributed_attack_manager, 'get_client_id'):
+            try:
+                return self.distributed_attack_manager.get_client_id()
+            except:
+                return 'distributed_unknown'
+        return 'local'
+
+    def _compute_output_features(self, predictions: Optional[torch.Tensor], probabilities: Optional[torch.Tensor]) -> Dict[str, Any]:
+        """
+        Computes minimal output/logit-based features for a single-sample query.
+        Returns empty dict if not computable.
+        """
+        feats: Dict[str, Any] = {}
+        try:
+            pred = predictions
+            probs = probabilities
+            # predicted class
+            if pred is not None:
+                if pred.dim() == 0 or (pred.dim() == 1 and pred.numel() == 1):
+                    feats['predicted_class'] = int(pred.detach().cpu().item())
+                elif pred.dim() == 2 and pred.size(0) == 1:
+                    feats['predicted_class'] = int(torch.argmax(pred[0]).detach().cpu().item())
+            # from probabilities
+            if probs is not None and probs.dim() == 2 and probs.size(0) == 1:
+                p = probs[0].detach().cpu()
+                # normalize defensively
+                p = torch.clamp(p, min=1e-12)
+                p = p / p.sum()
+                topk = torch.topk(p, k=min(2, p.numel()))
+                feats['top1_prob'] = float(topk.values[0].item())
+                feats['top1_class'] = int(topk.indices[0].item())
+                if topk.values.numel() > 1:
+                    feats['top2_prob'] = float(topk.values[1].item())
+                    feats['margin'] = float((topk.values[0] - topk.values[1]).item())
+                else:
+                    feats['top2_prob'] = float(0.0)
+                    feats['margin'] = float(topk.values[0].item())
+                # entropy and energy
+                feats['entropy'] = float(-(p * torch.log(p)).sum().item())
+                feats['energy'] = float(-torch.logsumexp(torch.log(p), dim=0).item())
+            return feats
+        except Exception:
+            return {}
+
+    def _create_enhanced_query_entry(self, 
+                                   inputs: torch.Tensor, 
+                                   query_type: str, 
+                                   query_time: float, 
+                                   outputs_shape: Any, 
+                                   distributed: bool = False) -> Dict[str, Any]:
+        """
+        Creates a minimal query history entry for attack detection dataset generation.
+        
+        Args:
+            inputs: Input tensor
+            query_type: Type of query
+            query_time: Unused in minimal logging (kept for signature compatibility)
+            outputs_shape: Unused in minimal logging (kept for signature compatibility)
+            distributed: Unused in minimal logging (kept for signature compatibility)
+            
+        Returns:
+            Minimal query entry dictionary
+        """
+        return {
+            'timestamp': time.time(),
+            'client_id': self._get_client_id(),
+            'attack_name': self.attack_name,
+            'is_attack': not query_type.startswith('benign'),
+            'query_type': query_type,
+            'inputs': inputs.cpu().clone()
+        }
+
+    def _update_and_compute_cluster_features(self, flat_vec: np.ndarray) -> Dict[str, Any]:
+        """
+        Updates rolling flat history and computes PCA(2D)/KMeans-like cluster features
+        based on all history so far, returning features for the current point.
+        Mirrors the online logic used by defenses.
+        """
+        feats: Dict[str, Any] = {}
+        try:
+            # Update history
+            try:
+                self._flat_history.append(np.asarray(flat_vec, dtype=np.float32))
+            except Exception:
+                return {}
+            if len(self._flat_history) > self.max_query_history:
+                self._flat_history = self._flat_history[-self.max_query_history:]
+                self._cluster_assignments = self._cluster_assignments[-self.max_query_history:]
+
+            n = len(self._flat_history)
+            if n == 0:
+                return {}
+            X = np.stack(self._flat_history, axis=0)
+            mean_vec = np.mean(X, axis=0)
+            Xc = X - mean_vec
+            # PCA via SVD
+            try:
+                U, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+            except Exception:
+                return {}
+            comps = Vt[:2].T if Vt.shape[0] >= 2 else Vt.T
+            Z = Xc.dot(comps) if comps.shape[1] == 2 else np.pad(Xc.dot(comps), ((0,0),(0, 2 - comps.shape[1])), mode='constant')
+
+            # KMeans-like clustering in Z
+            k = max(2, min(self._kmeans_k_max, n))
+            rng = np.random.default_rng(0)
+            init_idx = rng.choice(np.arange(n), size=k, replace=False)
+            centroids = Z[init_idx].copy()
+            for _ in range(5):
+                dists = ((Z[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
+                assign = np.argmin(dists, axis=1)
+                for j in range(k):
+                    mj = assign == j
+                    if np.any(mj):
+                        centroids[j] = Z[mj].mean(axis=0)
+
+            dists = ((Z[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
+            nearest = np.argmin(dists, axis=1)
+            min_dist = np.take_along_axis(dists, nearest[:, None], axis=1).squeeze(1)
+            d_sorted = np.sort(dists, axis=1)
+            second_dist = d_sorted[:, 1] if d_sorted.shape[1] > 1 else d_sorted[:, 0]
+
+            # Switch features
+            i = n - 1
+            self._cluster_assignments.append(int(nearest[i]))
+            if len(self._cluster_assignments) > self.max_query_history:
+                self._cluster_assignments = self._cluster_assignments[-self.max_query_history:]
+            last_switch = 1 if len(self._cluster_assignments) >= 2 and self._cluster_assignments[-1] != self._cluster_assignments[-2] else 0
+            w = min(self._window_switch, len(self._cluster_assignments))
+            window_switches = 0
+            for t in range(1, w):
+                if self._cluster_assignments[-t] != self._cluster_assignments[-t-1]:
+                    window_switches += 1
+            switch_rate = window_switches / float(w) if w > 0 else 0.0
+
+            feats['pca_x'] = float(Z[i, 0])
+            feats['pca_y'] = float(Z[i, 1])
+            feats['cluster_id'] = int(nearest[i])
+            feats['dist_to_centroid'] = float(min_dist[i])
+            feats['second_dist'] = float(second_dist[i])
+            feats['switch'] = int(last_switch)
+            feats['switch_rate_w10'] = float(switch_rate)
+            return feats
+        except Exception:
+            return {}
     
     def steal_model(self) -> BaseModel:
         """
@@ -201,15 +374,26 @@ class BaseAttack(AttackInterface):
                         attack_input_tensor_idx += 1
                         
                         if self.store_query_history:
-                            self.query_history.append({
-                                'timestamp': time.time(),
-                                'inputs': current_input_sample.cpu().clone(),  
-                                'inputs_shape': current_input_sample.shape, 
-                                'query_time': time.time() - query_processing_start_time, 
-                                'query_type': 'attack_interleaved',
-                                'outputs_predictions_shape': pred.shape if pred is not None else 'None',
-                                'distributed': False
-                            })
+                            entry = self._create_enhanced_query_entry(
+                                inputs=current_input_sample,
+                                query_type='attack_interleaved',
+                                query_time=time.time() - query_processing_start_time,
+                                outputs_shape=pred.shape if pred is not None else 'None',
+                                distributed=False
+                            )
+                            out_feats = self._compute_output_features(predictions=pred, probabilities=conf)
+                            if out_feats:
+                                entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = current_input_sample.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
+                            self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}': Scheduled 'attack', but no original attack inputs left. Skipping.")
                         continue
@@ -218,18 +402,29 @@ class BaseAttack(AttackInterface):
                     benign_sample_cpu = self.benign_user._get_next_batch(1) 
                     if benign_sample_cpu is not None and benign_sample_cpu.size(0) > 0:
                         benign_sample_device = self.resource_manager.to_device(benign_sample_cpu)
-                        benign_pred, _ = self.benign_user.target_model.predict(benign_sample_device, is_attacker_query=False) # is_attacker_query=False for benign
+                        benign_pred, benign_conf = self.benign_user.target_model.predict(benign_sample_device, is_attacker_query=False) # is_attacker_query=False for benign
                         # self.query_count += 1
                         if self.store_query_history:
-                            self.query_history.append({
-                                'timestamp': time.time(),
-                                'inputs': benign_sample_cpu.clone(),  
-                                'inputs_shape': benign_sample_cpu.shape, 
-                                'query_time': time.time() - query_processing_start_time, 
-                                'query_type': 'benign_interleaved',
-                                'outputs_predictions_shape': benign_pred.shape if benign_pred is not None else 'None',
-                                'distributed': False 
-                            })
+                            entry = self._create_enhanced_query_entry(
+                                inputs=benign_sample_cpu,
+                                query_type='benign_interleaved',
+                                query_time=time.time() - query_processing_start_time,
+                                outputs_shape=benign_pred.shape if benign_pred is not None else 'None',
+                                distributed=False
+                            )
+                            out_feats = self._compute_output_features(predictions=benign_pred, probabilities=benign_conf)
+                            if out_feats:
+                                entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = benign_sample_cpu.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
+                            self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}': Scheduled 'benign', but BenignUser failed to provide a sample. Skipping.")
                         continue
@@ -267,17 +462,23 @@ class BaseAttack(AttackInterface):
             self.query_count += num_original_attack_queries # Increment by the batch size
             
             if self.store_query_history:
-                self.query_history.append({
-                    'timestamp': time.time(), 
-                    'inputs': original_attack_inputs.cpu().clone() if original_attack_inputs is not None else None, # Store original inputs
-                    'inputs_shape': original_attack_inputs.shape, 
-                    'query_time': time.time() - query_processing_start_time, 
-                    'query_type': 'attack_batch_direct', # Mark as non-interleaved
-                    'outputs_predictions_shape': predictions.shape if predictions is not None else 'None',
-                    # Optionally store predictions/confidences if small enough and desired
-                    # 'outputs_predictions': predictions.cpu().clone() if predictions is not None else None,
-                    # 'outputs_confidences': confidences.cpu().clone() if confidences is not None else None,
-                })
+                # Create entry per-batch; also update rolling features with the whole batch
+                entry = self._create_enhanced_query_entry(
+                    inputs=original_attack_inputs,
+                    query_type='attack_batch_direct',
+                    query_time=time.time() - query_processing_start_time,
+                    outputs_shape=predictions.shape if predictions is not None else 'None',
+                    distributed=False
+                )
+                try:
+                    x_cpu = original_attack_inputs.detach().cpu().numpy()
+                    flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                    cluster_feats = self._update_and_compute_cluster_features(flat)
+                    if cluster_feats:
+                        entry.setdefault('features', {}).update(cluster_feats)
+                except Exception:
+                    pass
+                self.query_history.append(entry)
                 if len(self.query_history) > self.max_query_history:
                     self.query_history = self.query_history[-self.max_query_history:]
             return predictions, confidences
@@ -349,15 +550,26 @@ class BaseAttack(AttackInterface):
                         attack_input_tensor_idx += 1
                         
                         if self.store_query_history:
-                            self.query_history.append({
-                                'timestamp': time.time(),
-                                'inputs': current_input_sample.cpu().clone(), 
-                                'inputs_shape': current_input_sample.shape,
-                                'query_time': time.time() - query_processing_start_time, 
-                                'query_type': 'attack_interleaved',
-                                'outputs_predictions_shape': pred.shape if pred is not None else 'None', 
-                                'distributed': True
-                            })
+                            entry = self._create_enhanced_query_entry(
+                                inputs=current_input_sample,
+                                query_type='attack_interleaved',
+                                query_time=time.time() - query_processing_start_time,
+                                outputs_shape=pred.shape if pred is not None else 'None',
+                                distributed=True
+                            )
+                            out_feats = self._compute_output_features(predictions=pred, probabilities=conf)
+                            if out_feats:
+                                entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = current_input_sample.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
+                            self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'attack', but no original inputs left. Skipping.")
                         continue
@@ -367,18 +579,29 @@ class BaseAttack(AttackInterface):
                     benign_sample_cpu = self.benign_user._get_next_batch(1)
                     if benign_sample_cpu is not None and benign_sample_cpu.size(0) > 0:
                         benign_sample_device = self.resource_manager.to_device(benign_sample_cpu)
-                        benign_pred, _ = self.distributed_attack_manager.query(self.benign_user.target_model, benign_sample_device)
+                        benign_pred, benign_conf = self.distributed_attack_manager.query(self.benign_user.target_model, benign_sample_device)
                         # self.query_count += 1 
                         if self.store_query_history:
-                            self.query_history.append({
-                                'timestamp': time.time(),
-                                'inputs': benign_sample_cpu.clone(), 
-                                'inputs_shape': benign_sample_cpu.shape,
-                                'query_time': time.time() - query_processing_start_time,
-                                'query_type': 'benign_distributed_interleaved',
-                                'outputs_predictions_shape': benign_pred.shape if benign_pred is not None else 'None',
-                                'distributed': True
-                            })
+                            entry = self._create_enhanced_query_entry(
+                                inputs=benign_sample_cpu,
+                                query_type='benign_distributed_interleaved',
+                                query_time=time.time() - query_processing_start_time,
+                                outputs_shape=benign_pred.shape if benign_pred is not None else 'None',
+                                distributed=True
+                            )
+                            out_feats = self._compute_output_features(predictions=benign_pred, probabilities=benign_conf)
+                            if out_feats:
+                                entry['output_features'] = out_feats
+                            # Online cluster features
+                            try:
+                                x_cpu = benign_sample_cpu.detach().cpu().numpy()
+                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                                cluster_feats = self._update_and_compute_cluster_features(flat)
+                                if cluster_feats:
+                                    entry.setdefault('features', {}).update(cluster_feats)
+                            except Exception:
+                                pass
+                            self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'benign', but BenignUser failed to provide sample. Skipping.")
                         continue
@@ -417,15 +640,22 @@ class BaseAttack(AttackInterface):
             self.query_count += num_original_attack_queries 
             
             if self.store_query_history:
-                self.query_history.append({
-                    'timestamp': time.time(), 
-                    'inputs': original_attack_inputs.cpu().clone(),
-                    'inputs_shape': original_attack_inputs.shape,
-                    'query_time': time.time() - query_processing_start_time, 
-                    'query_type': 'attack_batch_distributed',
-                    'outputs_predictions_shape': predictions.shape if predictions is not None else 'None', 
-                    'distributed': True
-                })
+                entry = self._create_enhanced_query_entry(
+                    inputs=original_attack_inputs,
+                    query_type='attack_batch_distributed',
+                    query_time=time.time() - query_processing_start_time,
+                    outputs_shape=predictions.shape if predictions is not None else 'None',
+                    distributed=True
+                )
+                try:
+                    x_cpu = original_attack_inputs.detach().cpu().numpy()
+                    flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+                    cluster_feats = self._update_and_compute_cluster_features(flat)
+                    if cluster_feats:
+                        entry.setdefault('features', {}).update(cluster_feats)
+                except Exception:
+                    pass
+                self.query_history.append(entry)
                 if len(self.query_history) > self.max_query_history:
                     self.query_history = self.query_history[-self.max_query_history:]
             return predictions, confidences
@@ -592,15 +822,21 @@ class BaseAttack(AttackInterface):
             logger.warning("No query_history attribute found. Cannot store adversarial example info.")
             return
         
-        # Create entry for the adversarial example
+        # Create entry for the adversarial example with enhanced metadata
         query_info = {
             'timestamp': time.time(),
+            'query_sequence_id': self._get_query_sequence_id(),
+            'client_id': self._get_client_id(),
+            'attack_name': self.attack_name,
+            'is_attack': True,
             'is_adversarial_example': True,
             'original_image': original_image.cpu().clone() if original_image is not None else None,
             'adversarial_image': adversarial_image.cpu().clone() if adversarial_image is not None else None,
             'creation_time_prediction': creation_time_prediction,
             'original_class': original_class,
             'target_class': target_class,
+            'query_type': 'adversarial_example',
+            'distributed': False,
             **additional_info
         }
         
@@ -611,3 +847,128 @@ class BaseAttack(AttackInterface):
             self.query_history = self.query_history[-self.max_query_history:]
         
         logger.debug("Stored adversarial example information in query history.")
+
+    def export_query_history_for_ml(self, output_path: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Exports a minimal ML-ready dataset from the stored query history.
+        
+        Args:
+            output_path: JSON path to save the dataset; a sibling '<name>_tensors' dir will hold .npy tensors
+        """
+        if not self.store_query_history:
+            logger.warning(f"Query history was not stored for attack {self.attack_name}. Set 'store_query_history=True'.")
+            return {}
+        if not self.query_history:
+            logger.warning(f"No query history available for attack {self.attack_name}.")
+            return {}
+        if not output_path:
+            raise ValueError("output_path is required to export tensors and dataset JSON.")
+
+        # Build minimal dataset
+        dataset: Dict[str, Any] = {
+            'metadata': {
+                'attack_name': self.attack_name,
+                'total_queries': len(self.query_history),
+                'export_timestamp': time.time(),
+                'format': 'json+npy_files'
+            },
+            'labels': [],          # list of dicts: {is_attack, attack_name, client_id, query_type, timestamp}
+            'inputs': []           # list of {'file_path': str} or None
+        }
+
+        # Prepare output dirs
+        if output_path.endswith(os.sep) or os.path.splitext(output_path)[1] == '' or (os.path.exists(output_path) and os.path.isdir(output_path)):
+            out_dir = output_path.rstrip(os.sep)
+            json_path = os.path.join(out_dir, 'dataset.json')
+            tensors_dir = os.path.join(out_dir, 'tensors')
+        else:
+            out_dir = os.path.dirname(output_path)
+            base_name = os.path.splitext(os.path.basename(output_path))[0]
+            json_path = output_path
+            tensors_dir = os.path.join(out_dir, f'{base_name}_tensors')
+        os.makedirs(out_dir, exist_ok=True)
+        os.makedirs(tensors_dir, exist_ok=True)
+
+        # Write tensors and labels
+        idx = 0
+        flat_vectors: List[np.ndarray] = []
+        for q in self.query_history:
+            dataset['labels'].append({
+                'is_attack': bool(q.get('is_attack', False)),
+                'attack_name': q.get('attack_name', 'unknown'),
+                'client_id': q.get('client_id', 'unknown'),
+                'query_type': q.get('query_type', 'unknown'),
+                'timestamp': float(q.get('timestamp', 0.0))
+            })
+
+            t = q.get('inputs')
+            # Collect flat vectors for PCA/Clustering (best-effort)
+            try:
+                if isinstance(t, torch.Tensor):
+                    arr = t.detach().cpu().numpy()
+                else:
+                    arr = np.asarray(t) if t is not None else None
+                if arr is not None:
+                    flat = arr.reshape(-1).astype(np.float32)
+                    flat_vectors.append(flat)
+                else:
+                    flat_vectors.append(None)
+            except Exception:
+                flat_vectors.append(None)
+
+            # Persist tensor to file
+            if isinstance(t, torch.Tensor):
+                file_path = os.path.join(tensors_dir, f'tensor_{idx:06d}.npy')
+                np.save(file_path, t.detach().cpu().numpy())
+                dataset['inputs'].append({'file_path': file_path})
+                idx += 1
+            elif isinstance(t, np.ndarray):
+                file_path = os.path.join(tensors_dir, f'tensor_{idx:06d}.npy')
+                np.save(file_path, t)
+                dataset['inputs'].append({'file_path': file_path})
+                idx += 1
+            elif t is None:
+                dataset['inputs'].append(None)
+            else:
+                # Try to coerce to numpy
+                try:
+                    arr2 = np.asarray(t)
+                    file_path = os.path.join(tensors_dir, f'tensor_{idx:06d}.npy')
+                    np.save(file_path, arr2)
+                    dataset['inputs'].append({'file_path': file_path})
+                    idx += 1
+                except Exception:
+                    dataset['inputs'].append(None)
+
+        # Prefer per-query online features
+        features: List[Dict[str, Any]] = []
+        any_online = any('features' in q for q in self.query_history)
+        if any_online:
+            for q in self.query_history:
+                f = q.get('features', {})
+                features.append(dict(f))
+        else:
+            logger.error(
+                "No online per-query cluster/trajectory features captured in query history; "
+                "Features will be empty for all entries."
+            )
+            features = [{} for _ in self.query_history]
+        dataset['features'] = features
+
+        # Merge output/logit features (if any) into per-sample features
+        try:
+            for i, q in enumerate(self.query_history):
+                of = q.get('output_features')
+                if of and i < len(features):
+                    dataset['features'][i].update(of)
+        except Exception:
+            pass
+
+        # Write JSON
+        with open(json_path, 'w') as f:
+            json.dump(dataset, f, indent=2)
+
+        logger.info(f"Exported minimal dataset to {json_path} and tensors to {tensors_dir}")
+        return dataset
+
+
