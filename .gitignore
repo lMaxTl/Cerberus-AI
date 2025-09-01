@@ -29,3 +29,4 @@ Pipfile
 venv/
 __marimo__
 *.joblib
+__marimo__
