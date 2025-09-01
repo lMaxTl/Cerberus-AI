@@ -28,3 +28,4 @@ Pipfile
 .vscode/
 venv/
 __marimo__
+*.joblib
