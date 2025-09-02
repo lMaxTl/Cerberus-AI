@@ -24,7 +24,7 @@ data_params:
     resize: true
     target_size: [32, 32]
   batch_size: 64
-  initial_seed_size: 500       # Größe des initialen Seed-Datensatzes für den Angriff
+  initial_seed_size: 50       # Größe des initialen Seed-Datensatzes für den Angriff
 
 # ------------------- Attack Parameters -------------------
 attack_params:

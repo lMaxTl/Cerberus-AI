@@ -50,7 +50,7 @@ attack_params:
     epochs_per_substitute_epoch: 10 # Anzahl der Trainingsepochen für das Ersatzmodell in *jeder* Runde ρ
     lr_substitute: 0.01            # Lernrate für das Ersatzmodell
     data_range: [-0.424, 2.8215]        # Wichtig für das Clipping der generierten Samples
-    query_budget: 10000            # Optional: Gesamt-Query-Budget für den Angriff
+    query_budget: 1000            # Optional: Gesamt-Query-Budget für den Angriff
     batch_size: 128                # Batch-Größe für das Training des Ersatzmodells und die Augmentierung
     # kwargs aus BaseAttack (optional)
     store_query_history: true      # Für Visualisierungen (insb. der Jacobian-generierten Samples)

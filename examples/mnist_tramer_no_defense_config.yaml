@@ -46,7 +46,7 @@ attack_params:
       num_classes: 10
 
   args: # Spezifische Argumente für den PradaAttack Konstruktor
-    total_budget: 10000 # Gesamtbudget für den Angriff
+    total_budget: 1000 # Gesamtbudget für den Angriff
     initial_random_budget_fraction: 0.1 # Anteil des Budgets für zufällige Abfragen
     boundary_search_budget_fraction: 0.9 # Anteil des Budgets für die Grenzwertsuche
     boundary_attack_params: # Parameter für die Grenzwertsuche

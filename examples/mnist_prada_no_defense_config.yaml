@@ -50,7 +50,7 @@ attack_params:
     hyperparam_search_budget: 20   # Reduziert für schnellere Tests; Paper: 30
     cv_folds: 2                    # Reduziert für schnellere Tests; Paper: 5
     data_range: [-0.424, 2.8215]      
-    query_budget: 2500            
+    query_budget: 250            
     store_query_history: true 
     benign_query_percentage: 0.9
     # max_query_history: 10000   
