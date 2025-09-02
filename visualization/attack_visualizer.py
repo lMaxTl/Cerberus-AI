@@ -217,23 +217,19 @@ class AttackVisualizer(BaseVisualizer):
                     original_pred, _ = original_model.predict(img_for_pred)
                 
                 # Display difference image
-                if original_img is not None:
-                    # Convert tensors to numpy arrays for skimage
-                    original_np = self.to_numpy(original_img.cpu())
-                    adversarial_np = self.to_numpy(adversarial_img.cpu())
+                if original_img is not None and adversarial_img is not None:
+                    diff_tensor = adversarial_img.cpu() - original_img.cpu()
+                    diff_numpy = self.to_numpy(diff_tensor.squeeze())
                     
-                    # Handle channel dimension for display
-                    if original_np.ndim == 3 and original_np.shape[0] == 1:
-                        original_np = original_np.squeeze(0)
-                    if adversarial_np.ndim == 3 and adversarial_np.shape[0] == 1:
-                        adversarial_np = adversarial_np.squeeze(0)
+                    ax_diff = axes[i, 2]
                     
-                    # Use skimage to compare images
-                    diff_rotated = ski.util.compare_images(original_np, adversarial_np, method='diff')
+                    vmax = np.abs(diff_numpy).max()
                     
-                    axes[i, 2].imshow(diff_rotated, cmap='hot')
-                    axes[i, 2].set_title(f'Difference\nCurrent Sub Pred: {stolen_pred[0].item()}\nCurrent Orig Pred: {original_pred[0].item()}')
-                    axes[i, 2].axis('off')
+                    im = ax_diff.imshow(diff_numpy, cmap='coolwarm', vmin=-vmax, vmax=vmax)
+                    ax_diff.set_title('Difference (Perturbation)')
+                    ax_diff.axis('off')
+
+                    fig.colorbar(im, ax=ax_diff, shrink=0.85)
         
         plt.suptitle(f'Adversarial Examples from {attack_name}', fontsize=16)
         plt.tight_layout(rect=[0, 0.03, 1, 0.95])
