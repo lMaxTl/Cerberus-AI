@@ -10,3 +10,5 @@ from defenses.fdinet_defense import FDINetDefense
 from defenses.cluster_defense import ClusterDefense
 from defenses.cluster_group_defense import ClusterGroupDefense
 from defenses.cnn_rf_defense import CNNRFDefense
+from defenses.entropy_defense import EntropyDefense
+from defenses.tensor_defense import TensorDefense

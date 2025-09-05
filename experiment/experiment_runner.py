@@ -579,7 +579,8 @@ class ExperimentRunner:
                 device=str(self.device), 
                 attack_name=attack_params_config.get('attack_name', 'GenericAttack'),
                 benign_user_validation_loader=benign_loader_for_attack,
-                data_handler=self.data_handler if is_tabular else None
+                data_handler=self.data_handler if is_tabular else None,
+                experiment_config=self.config 
             )
             
             logger.info(f"Attack {self.attack_instance.__class__.__name__} initialized: {self.attack_instance.attack_name}")

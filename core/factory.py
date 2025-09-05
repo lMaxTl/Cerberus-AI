@@ -111,7 +111,8 @@ class AttackFactory(BaseFactory):
         device: Optional[str] = None, 
         attack_name: Optional[str] = None, 
         benign_user_validation_loader: Optional[DataLoader] = None,
-        data_handler: Optional[DatasetInterface] = None
+        data_handler: Optional[DatasetInterface] = None,
+        experiment_config: Optional[Dict[str, Any]] = None
     ) -> AttackInterface:
         """
         Creates an attack instance based on configuration.
@@ -151,6 +152,7 @@ class AttackFactory(BaseFactory):
                     attack_name=attack_name or attack_type,
                     benign_user_validation_loader=benign_user_validation_loader, 
                     data_handler=data_handler,
+                    experiment_config=experiment_config,
                     **attack_args
                 )
         
@@ -172,7 +174,9 @@ class AttackFactory(BaseFactory):
                 distributed_attack_manager=distributed_attack_manager,
                 device=device,
                 attack_name=attack_name or class_name,
-                benign_user_validation_loader=benign_user_validation_loader, 
+                benign_user_validation_loader=benign_user_validation_loader,
+                data_handler=data_handler,
+                experiment_config=experiment_config,
                 **attack_args
             )
         except Exception as e:

@@ -44,6 +44,7 @@ class BaseAttack(AttackInterface):
         benign_query_percentage: float = 0.0,
         benign_user_validation_loader: Optional[DataLoader] = None,
         data_handler: Optional[DatasetInterface] = None,
+        experiment_config: Optional[Dict[str, Any]] = None,
         **kwargs
     ):
         """
@@ -59,6 +60,7 @@ class BaseAttack(AttackInterface):
             device: Device to use ('cpu', 'cuda', or specific GPU index)
             benign_query_percentage: Percentage of queries to be made by benign users.
             benign_user_validation_loader: DataLoader for benign user validation.
+            experiment_config: Full experiment configuration to check for dataset_generation phase
             **kwargs: Additional keyword arguments for specific implementations
         """
         self.target_model = target_model
@@ -77,6 +79,9 @@ class BaseAttack(AttackInterface):
         if data_handler and hasattr(data_handler, 'get_feature_metadata'):
             self.feature_metadata = data_handler.get_feature_metadata()
             
+        # Check if dataset generation is enabled
+        self.dataset_generation_enabled = self._check_dataset_generation_enabled(experiment_config)
+        logger.debug(f"Dataset generation enabled: {self.dataset_generation_enabled}")
         
         # Ensure device is included in substitute model args
         if 'device' not in self.substitute_model_args:
@@ -98,10 +103,12 @@ class BaseAttack(AttackInterface):
         self.metrics = {}
 
         # Rolling history for online PCA/cluster features (align with live defense)
-        self._flat_history: List[np.ndarray] = []
-        self._cluster_assignments: List[int] = []
-        self._kmeans_k_max: int = 8
-        self._window_switch: int = 10
+        # Only initialize if dataset generation is enabled
+        if self.dataset_generation_enabled:
+            self._flat_history: List[np.ndarray] = []
+            self._cluster_assignments: List[int] = []
+            self._kmeans_k_max: int = 8
+            self._window_switch: int = 10
 
         if self.benign_query_percentage > 0 and self.benign_user_validation_loader is not None:
             self.benign_user = BenignUser(
@@ -113,6 +120,24 @@ class BaseAttack(AttackInterface):
         else:
             self.benign_user = None
 
+    def _check_dataset_generation_enabled(self, experiment_config: Optional[Dict[str, Any]]) -> bool:
+        """
+        Checks if dataset generation phase is enabled in the experiment configuration.
+        
+        Args:
+            experiment_config: Full experiment configuration
+            
+        Returns:
+            True if dataset generation is enabled, False otherwise
+        """
+        if not experiment_config:
+            return False
+        
+        phases = experiment_config.get('phases', {})
+        dataset_gen_phase = phases.get('dataset_generation', {})
+        
+        # Check if the phase exists and is enabled
+        return dataset_gen_phase.get('enabled', False)
 
     def _get_query_sequence_id(self) -> int:
         """
@@ -182,7 +207,7 @@ class BaseAttack(AttackInterface):
                                    outputs_shape: Any, 
                                    distributed: bool = False) -> Dict[str, Any]:
         """
-        Creates a minimal query history entry for attack detection dataset generation.
+        Creates a query history entry. Features are only computed if dataset generation is enabled.
         
         Args:
             inputs: Input tensor
@@ -192,9 +217,9 @@ class BaseAttack(AttackInterface):
             distributed: Unused in minimal logging (kept for signature compatibility)
             
         Returns:
-            Minimal query entry dictionary
+            Query entry dictionary
         """
-        return {
+        entry = {
             'timestamp': time.time(),
             'client_id': self._get_client_id(),
             'attack_name': self.attack_name,
@@ -202,13 +227,48 @@ class BaseAttack(AttackInterface):
             'query_type': query_type,
             'inputs': inputs.cpu().clone()
         }
+            
+        return entry
+
+    def _add_features_to_entry(self, entry: Dict[str, Any], 
+                              predictions: Optional[torch.Tensor], 
+                              probabilities: Optional[torch.Tensor],
+                              input_tensor: torch.Tensor) -> None:
+        """
+        Adds output features and cluster features to a query entry.
+        Only called when dataset generation is enabled.
+        
+        Args:
+            entry: Query entry dictionary to modify
+            predictions: Model predictions
+            probabilities: Model probabilities/confidences
+            input_tensor: Input tensor for cluster features
+        """
+        # Add output features
+        out_feats = self._compute_output_features(predictions, probabilities)
+        if out_feats:
+            entry['output_features'] = out_feats
+        
+        # Add online cluster features
+        try:
+            x_cpu = input_tensor.detach().cpu().numpy()
+            flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
+            cluster_feats = self._update_and_compute_cluster_features(flat)
+            if cluster_feats:
+                entry.setdefault('features', {}).update(cluster_feats)
+        except Exception:
+            pass
 
     def _update_and_compute_cluster_features(self, flat_vec: np.ndarray) -> Dict[str, Any]:
         """
         Updates rolling flat history and computes PCA(2D)/KMeans-like cluster features
         based on all history so far, returning features for the current point.
         Mirrors the online logic used by defenses.
+        Only called when dataset generation is enabled.
         """
+        if not self.dataset_generation_enabled:
+            return {}
+            
         feats: Dict[str, Any] = {}
         try:
             # Update history
@@ -381,18 +441,11 @@ class BaseAttack(AttackInterface):
                                 outputs_shape=pred.shape if pred is not None else 'None',
                                 distributed=False
                             )
-                            out_feats = self._compute_output_features(predictions=pred, probabilities=conf)
-                            if out_feats:
-                                entry['output_features'] = out_feats
-                            # Online cluster features
-                            try:
-                                x_cpu = current_input_sample.detach().cpu().numpy()
-                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
-                                cluster_feats = self._update_and_compute_cluster_features(flat)
-                                if cluster_feats:
-                                    entry.setdefault('features', {}).update(cluster_feats)
-                            except Exception:
-                                pass
+                            
+                            # Only add features if dataset generation is enabled
+                            if self.dataset_generation_enabled:
+                                self._add_features_to_entry(entry, pred, conf, current_input_sample)
+                                
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}': Scheduled 'attack', but no original attack inputs left. Skipping.")
@@ -412,18 +465,11 @@ class BaseAttack(AttackInterface):
                                 outputs_shape=benign_pred.shape if benign_pred is not None else 'None',
                                 distributed=False
                             )
-                            out_feats = self._compute_output_features(predictions=benign_pred, probabilities=benign_conf)
-                            if out_feats:
-                                entry['output_features'] = out_feats
-                            # Online cluster features
-                            try:
-                                x_cpu = benign_sample_cpu.detach().cpu().numpy()
-                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
-                                cluster_feats = self._update_and_compute_cluster_features(flat)
-                                if cluster_feats:
-                                    entry.setdefault('features', {}).update(cluster_feats)
-                            except Exception:
-                                pass
+                            
+                            # Only add features if dataset generation is enabled
+                            if self.dataset_generation_enabled:
+                                self._add_features_to_entry(entry, benign_pred, benign_conf, benign_sample_cpu)
+                                
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}': Scheduled 'benign', but BenignUser failed to provide a sample. Skipping.")
@@ -470,14 +516,11 @@ class BaseAttack(AttackInterface):
                     outputs_shape=predictions.shape if predictions is not None else 'None',
                     distributed=False
                 )
-                try:
-                    x_cpu = original_attack_inputs.detach().cpu().numpy()
-                    flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
-                    cluster_feats = self._update_and_compute_cluster_features(flat)
-                    if cluster_feats:
-                        entry.setdefault('features', {}).update(cluster_feats)
-                except Exception:
-                    pass
+                
+                # Only add features if dataset generation is enabled
+                if self.dataset_generation_enabled:
+                    self._add_features_to_entry(entry, predictions, confidences, original_attack_inputs)
+                    
                 self.query_history.append(entry)
                 if len(self.query_history) > self.max_query_history:
                     self.query_history = self.query_history[-self.max_query_history:]
@@ -557,18 +600,11 @@ class BaseAttack(AttackInterface):
                                 outputs_shape=pred.shape if pred is not None else 'None',
                                 distributed=True
                             )
-                            out_feats = self._compute_output_features(predictions=pred, probabilities=conf)
-                            if out_feats:
-                                entry['output_features'] = out_feats
-                            # Online cluster features
-                            try:
-                                x_cpu = current_input_sample.detach().cpu().numpy()
-                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
-                                cluster_feats = self._update_and_compute_cluster_features(flat)
-                                if cluster_feats:
-                                    entry.setdefault('features', {}).update(cluster_feats)
-                            except Exception:
-                                pass
+                            
+                            # Only add features if dataset generation is enabled
+                            if self.dataset_generation_enabled:
+                                self._add_features_to_entry(entry, pred, conf, current_input_sample)
+                                
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'attack', but no original inputs left. Skipping.")
@@ -589,18 +625,11 @@ class BaseAttack(AttackInterface):
                                 outputs_shape=benign_pred.shape if benign_pred is not None else 'None',
                                 distributed=True
                             )
-                            out_feats = self._compute_output_features(predictions=benign_pred, probabilities=benign_conf)
-                            if out_feats:
-                                entry['output_features'] = out_feats
-                            # Online cluster features
-                            try:
-                                x_cpu = benign_sample_cpu.detach().cpu().numpy()
-                                flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
-                                cluster_feats = self._update_and_compute_cluster_features(flat)
-                                if cluster_feats:
-                                    entry.setdefault('features', {}).update(cluster_feats)
-                            except Exception:
-                                pass
+                            
+                            # Only add features if dataset generation is enabled
+                            if self.dataset_generation_enabled:
+                                self._add_features_to_entry(entry, benign_pred, benign_conf, benign_sample_cpu)
+                                
                             self.query_history.append(entry)
                     else:
                         logger.warning(f"Attack '{self.attack_name}' (distributed): Scheduled 'benign', but BenignUser failed to provide sample. Skipping.")
@@ -647,14 +676,11 @@ class BaseAttack(AttackInterface):
                     outputs_shape=predictions.shape if predictions is not None else 'None',
                     distributed=True
                 )
-                try:
-                    x_cpu = original_attack_inputs.detach().cpu().numpy()
-                    flat = np.reshape(np.asarray(x_cpu, dtype=np.float32), (-1,))
-                    cluster_feats = self._update_and_compute_cluster_features(flat)
-                    if cluster_feats:
-                        entry.setdefault('features', {}).update(cluster_feats)
-                except Exception:
-                    pass
+                
+                # Only add features if dataset generation is enabled
+                if self.dataset_generation_enabled:
+                    self._add_features_to_entry(entry, predictions, confidences, original_attack_inputs)
+                    
                 self.query_history.append(entry)
                 if len(self.query_history) > self.max_query_history:
                     self.query_history = self.query_history[-self.max_query_history:]
