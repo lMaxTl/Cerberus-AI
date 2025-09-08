@@ -52,6 +52,7 @@ attack_params:
     lr_substitute: 0.001
     seed: 42
     store_query_history: true
+    benign_query_percentage: 0.9
 
   distributed_attack_manager:
     num_clients: 1
@@ -64,6 +65,11 @@ phases:
     type: "attack"
     enabled: true
     evaluate: true
+  dataset_generation:
+    type: "dataset_generation"
+    enabled: true
+    config:
+      output_path: "output/attack_detection_dataset"
 
 visualization:
   enabled: false 

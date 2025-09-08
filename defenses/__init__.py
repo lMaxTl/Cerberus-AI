@@ -12,3 +12,4 @@ from defenses.cluster_group_defense import ClusterGroupDefense
 from defenses.cnn_rf_defense import CNNRFDefense
 from defenses.entropy_defense import EntropyDefense
 from defenses.tensor_defense import TensorDefense
+from defenses.tensor_with_feature_defense import TensorWithFeatureDefense
