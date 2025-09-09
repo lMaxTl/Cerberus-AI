@@ -58,9 +58,7 @@ class AttackVisualizer(BaseVisualizer):
             return individual_query_infos
             
         for query_entry in query_history:
-            if query_entry.get('is_adversarial_example', False):
-                individual_query_infos.append(query_entry)
-            elif 'inputs' in query_entry and isinstance(query_entry['inputs'], torch.Tensor):
+            if 'inputs' in query_entry and isinstance(query_entry['inputs'], torch.Tensor):
                 # This entry likely comes from query_target and 'inputs' is a batch
                 batch_inputs_tensor = query_entry['inputs'] 
                 
@@ -72,7 +70,6 @@ class AttackVisualizer(BaseVisualizer):
                 }
                 # Add flags to distinguish them if necessary
                 base_info_for_split_queries['is_from_batched_query'] = True 
-                base_info_for_split_queries['is_adversarial_example'] = False 
 
 
                 for i in range(batch_inputs_tensor.shape[0]):
@@ -108,30 +105,31 @@ class AttackVisualizer(BaseVisualizer):
             Path to the saved visualization
         """
         query_history = attack.get_query_history()
+        adversarial_examples = attack.get_adversarial_examples()
         stolen_model = attack.get_stolen_model()
         original_model = attack.target_model
         attack_name = attack.get_attack_info().get('attack_name')
 
-        if not query_history:
-            raise ValueError(f"No query history for attack '{attack_name}' found.")
+        if not query_history and not adversarial_examples:
+            raise ValueError(f"No query history or adversarial examples for attack '{attack_name}' found.")
         if stolen_model is None:
             raise ValueError(f"No stolen model for attack '{attack_name}' found.")
 
         all_individual_queries = self._extract_individual_queries_from_history(query_history)
         
-        if not all_individual_queries:
-            raise ValueError(f"No individual queries found in query history for attack '{attack_name}'.")
+        if not all_individual_queries and not adversarial_examples:
+            raise ValueError(f"No individual queries or adversarial examples found for attack '{attack_name}'.")
 
         if data_name.upper() == 'MNIST':
-            return self._plot_mnist_queries(all_individual_queries, stolen_model, original_model, attack_name, filename, **kwargs)
+            return self._plot_mnist_queries(adversarial_examples, stolen_model, original_model, attack_name, filename, **kwargs)
         elif data_name.upper() == 'ERENO':
-            return self._plot_ereno_queries(all_individual_queries, stolen_model, original_model, attack_name, filename, **kwargs)
+            return self._plot_ereno_queries(adversarial_examples, stolen_model, original_model, attack_name, filename, **kwargs)
         else:
             return self._plot_query_pca(all_individual_queries, attack_name, filename, **kwargs)
         
     def _plot_mnist_queries(
         self, 
-        query_samples: List[Dict[str, Any]], 
+        adv_examples: List[Dict[str, Any]], 
         stolen_model: ModelInterface,
         original_model: ModelInterface,
         attack_name: str, 
@@ -142,7 +140,7 @@ class AttackVisualizer(BaseVisualizer):
         Visualize MNIST adversarial examples with original images and predictions.
         
         Args:
-            query_samples: List of query information dictionaries
+            adv_examples: List of adversarial example dictionaries
             stolen_model: Stolen model
             original_model: Original target model
             attack_name: Name of the attack
@@ -152,11 +150,8 @@ class AttackVisualizer(BaseVisualizer):
         Returns:
             Path to the saved visualization
         """
-        # Filter for adversarial examples
-        adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
-        
         if not adv_examples or len(adv_examples) < 1:
-            raise ValueError(f"No adversarial examples found in query samples for attack '{attack_name}'.")
+            raise ValueError(f"No adversarial examples found for attack '{attack_name}'.")
         
         # Process adversarial examples
         num_examples_to_plot = min(5, len(adv_examples))
@@ -238,7 +233,7 @@ class AttackVisualizer(BaseVisualizer):
 
     def _plot_ereno_queries(
         self,
-        query_samples: List[Dict[str, Any]],
+        adv_examples: List[Dict[str, Any]],
         stolen_model: ModelInterface,
         original_model: ModelInterface,
         attack_name: str,
@@ -250,7 +245,7 @@ class AttackVisualizer(BaseVisualizer):
         Visualize ERENO adversarial examples by showing feature perturbations or values using radar plots.
 
         Args:
-            query_samples: List of query information dictionaries.
+            adv_examples: List of adversarial example dictionaries.
                            Expected keys: 'original_input', 'adversarial_input'.
             stolen_model: Stolen model.
             original_model: Original target model.
@@ -298,8 +293,6 @@ class AttackVisualizer(BaseVisualizer):
                 return parts[0] + "_" + parts[1][-3:]
 
         _abbreviated_static_feature_names = [create_abbreviation(name) for name in _numeric_original_names_for_reference]
-
-        adv_examples = [q for q in query_samples if q.get('is_adversarial_example', False)]
 
         if not adv_examples:
             raise ValueError(f"No adversarial examples found for ERENO attack '{attack_name}'.")
@@ -517,13 +510,7 @@ class AttackVisualizer(BaseVisualizer):
             Path to the saved visualization
         """
         # Extract input tensors from query samples
-        inputs_list = []
-        for query in query_samples:
-            if 'is_adversarial_example' in query and query['is_adversarial_example']:
-                if 'adversarial_image' in query:
-                    inputs_list.append(query['adversarial_image'])
-            elif 'inputs' in query:
-                inputs_list.append(query['inputs'])
+        inputs_list = [q['inputs'] for q in query_samples if 'inputs' in q]
         
         if not inputs_list:
             raise ValueError(f"No inputs found for PCA plot of attack '{attack_name}'.")
@@ -732,10 +719,7 @@ class AttackVisualizer(BaseVisualizer):
 
     def _get_input_tensor_from_query_info(self, query_info: Dict[str, Any]) -> Optional[torch.Tensor]:
         """Helper to get the relevant input tensor from a query_info dictionary."""
-        if query_info.get('is_adversarial_example', False):
-            return query_info.get('adversarial_image')
-        else:
-            return query_info.get('inputs')
+        return query_info.get('inputs')
 
     def _prepare_visualization_data(
         self,

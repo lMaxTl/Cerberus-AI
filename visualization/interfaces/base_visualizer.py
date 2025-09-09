@@ -58,7 +58,7 @@ class BaseVisualizer(ABC):
         
         # Font settings
         plt.rcParams['font.family'] = self.style_config.get('font_family', 'sans-serif')
-        plt.rcParams['font.size'] = self.style_config.get('font_size', 14)
+        plt.rcParams['font.size'] = self.style_config.get('font_size', 20)
         
         # Figure settings
         plt.rcParams['figure.figsize'] = self.style_config.get('figure_size', (10, 6))

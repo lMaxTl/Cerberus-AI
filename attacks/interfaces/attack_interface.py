@@ -26,6 +26,16 @@ class AttackInterface(ABC):
             The stolen model
         """
         pass
+
+    @abstractmethod
+    def get_adversarial_examples(self) -> List[Dict[str, Any]]:
+        """
+        Returns the list of generated adversarial examples.
+        
+        Returns:
+            List of dictionaries with adversarial example information
+        """
+        pass
     
     @abstractmethod
     def evaluate_attack(self, test_loader: DataLoader) -> Dict[str, float]:

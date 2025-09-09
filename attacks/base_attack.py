@@ -93,6 +93,7 @@ class BaseAttack(AttackInterface):
         # Query tracking
         self.query_count = 0
         self.query_history = []
+        self.adversarial_examples: List[Dict[str, Any]] = []
         self.store_query_history = kwargs.get('store_query_history', False)
         self.max_query_history = kwargs.get('max_query_history', sys.maxsize) 
         
@@ -803,6 +804,15 @@ class BaseAttack(AttackInterface):
             logger.warning(f"Query history was not stored for attack {self.attack_name}. "
                            f"Set 'store_query_history=True' in attack args to enable.")
         return self.query_history
+
+    def get_adversarial_examples(self) -> List[Dict[str, Any]]:
+        """
+        Returns the list of generated adversarial examples.
+        
+        Returns:
+            List of dictionaries with adversarial example information
+        """
+        return self.adversarial_examples
     
     def get_attack_info(self) -> Dict[str, Any]:
         """
@@ -855,7 +865,6 @@ class BaseAttack(AttackInterface):
             'client_id': self._get_client_id(),
             'attack_name': self.attack_name,
             'is_attack': True,
-            'is_adversarial_example': True,
             'original_image': original_image.cpu().clone() if original_image is not None else None,
             'adversarial_image': adversarial_image.cpu().clone() if adversarial_image is not None else None,
             'creation_time_prediction': creation_time_prediction,
@@ -866,11 +875,11 @@ class BaseAttack(AttackInterface):
             **additional_info
         }
         
-        self.query_history.append(query_info)
+        self.adversarial_examples.append(query_info)
         
         # Limit history size if applicable
-        if hasattr(self, 'max_query_history') and len(self.query_history) > self.max_query_history:
-            self.query_history = self.query_history[-self.max_query_history:]
+        if hasattr(self, 'max_query_history') and len(self.adversarial_examples) > self.max_query_history:
+            self.adversarial_examples = self.adversarial_examples[-self.max_query_history:]
         
         logger.debug("Stored adversarial example information in query history.")
 
