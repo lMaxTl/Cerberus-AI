@@ -1,5 +1,7 @@
 # Cerberus AI: A Framework for Reproducible Model Stealing Research
 
+![Framework Logo](docs/logo.jpg)
+
 ## Overview
 
 The systematic investigation of model stealing attack and defense scenarios reveals a central challenge in current research: the lack of standardized open-source tools, which leads to a lack of comparability and reproducibility of experiments. To close this research gap, the modular and extensible open-source framework **Cerberus AI** was developed.
