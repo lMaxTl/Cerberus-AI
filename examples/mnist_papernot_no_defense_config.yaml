@@ -91,15 +91,15 @@ phases:
     num_fixed_queries: 500 
   
   # Phase 3: Dataset generation for ML training
-  dataset_generation:
-    type: "dataset_generation"
-    enabled: true
-    config:
-      output_path: "output/attack_detection_dataset"
+  #dataset_generation:
+  #  type: "dataset_generation"
+  #  enabled: true
+  #  config:
+  #    output_path: "output/attack_detection_dataset"
 
 # ------------------- Visualization Parameters -------------------
 visualization:
-  enabled: false
+  enabled: true
   attack_visualizer:
     type: "attack_visualizer"
     args:
