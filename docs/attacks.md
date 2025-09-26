@@ -11,9 +11,9 @@ The framework currently supports the following main types of model stealing atta
 1.  **Jacobian-Based Attack**: Leverages the Jacobian matrix of the target model (trained on queries to the target model) to generate new informative query samples, iteratively improving the substitute.
 2.  **Tramèr Line Search Attack**: Implements the model extraction algorithm by Tramèr et al., utilizing a line-search-based retraining strategy for data augmentation.
 3.  **Papernot Attack**: Implements the model extraction technique by Papernot et al., featuring iterative refinement of the substitute model and Jacobian-based data augmentation.
-4.  **PRADA Attack**: Implements the "Protecting Against DNN Model Stealing
-Attacks" (PRADA) by Juuti et al. It uses hyperparameter optimization and targeted adversarial example generation (T-RND M-I-FGSM) for data augmentation over several duplication rounds.
-5.  **Adversarial Utilities**: The framework includes utility functions for various Fast Gradient Sign Method (FGSM) variants, which can be components of larger extraction attacks or used for adversarial example generation. These are found in `attacks/utils/`.
+4.  **PRADA Attack**: Implements the "Protecting Against DNN Model Stealing Attacks" (PRADA) by Juuti et al. It uses hyperparameter optimization and targeted adversarial example generation (T-RND M-I-FGSM) for data augmentation over several duplication rounds.
+5. **DataFree Attack**: A novel attack that does not require access to the target model's training data. It generates synthetic data, employs active learning to select informative samples, and uses adversarial augmentation to enhance the substitute model iteratively.
+6.  **Adversarial Utilities**: The framework includes utility functions for various Fast Gradient Sign Method (FGSM) variants, which can be components of larger extraction attacks or used for adversarial example generation. These are found in `attacks/utils/`.
     *   Targeted FGSM
     *   Non-Targeted FGSM
     *   Targeted I-FGSM (Iterative FGSM / PGD)

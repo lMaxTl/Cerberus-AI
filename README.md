@@ -1,30 +1,28 @@
-# Advanced Framework for Model Stealing Attack & Defense Simulation 
+# Cerberus AI: A Framework for Reproducible Model Stealing Research
 
 ## Overview
 
-This framework is designed for simulating and researching Model Stealing Attacks against Machine Learning models, with a particular focus on distributed attack variants and the evaluation of defense mechanisms. Developed as part of a Master's thesis, it emphasizes modularity, extensibility, and ease of use for conducting comprehensive experiments.
+The systematic investigation of model stealing attack and defense scenarios reveals a central challenge in current research: the lack of standardized open-source tools, which leads to a lack of comparability and reproducibility of experiments. To close this research gap, the modular and extensible open-source framework **Cerberus AI** was developed.
 
-The system allows for the configuration and execution of various attack strategies against different target models (currently MNIST and ERENO based) using diverse datasets. It also incorporates functionalities for simulating benign user traffic, implementing and evaluating defense mechanisms (e.g., PRADA), and visualizing experiment outcomes.
+The design of Cerberus AI pursues three main goals:
 
-## Key Enhancements & Features
+1.  **Reproducibility:** Experiments are defined via declarative YAML configuration files so that they can be replicated exactly by other researchers.
+2.  **Extensibility:** The framework enables researchers to integrate new attacks, defenses, or models with minimal effort so that they can be directly compared with existing approaches.
+3.  **Realism:** The architecture supports the simulation of complex, multi-phase, and distributed attack scenarios that are more realistic than previous work.
 
-This improved framework has been re-architected to provide a more robust and flexible platform for research:
+## Architecture
 
-1.  **Modular Architecture:** Clear separation of concerns into distinct components (core, models, data, attacks, defenses, distributed, experiment, visualization, utils) with well-defined interfaces.
-2.  **Factory Pattern & Dependency Injection:** Components like models, attacks, datasets, and defenses are created via factories (`ModelFactory`, `AttackFactory`, etc.), reducing coupling and enhancing testability.
-    *   *Before:* Direct class instantiation and imports scattered throughout.
-    *   *After:* `model = ModelFactory.create_model(config, device=device)`
-3.  **Registry System:** A dynamic registry (`core.registry`) allows for easy registration and discovery of new components (e.g., custom attacks, models) using decorators, promoting extensibility without modifying factory code.
-    *   Example: `@attack_registry.register("my_custom_attack")`
-4.  **Configuration-Driven Experiments:** Experiments are defined via YAML configuration files, ensuring reproducibility and easy parameter tuning.
-5.  **Robust Configuration Validation:** A `ConfigValidator` (`core.config_validator`) with predefined schemas ensures that experiment configurations are correct and complete before execution, preventing common errors.
-    *   Example: `ConfigValidator.validate(config, ConfigValidator.create_experiment_schema())`
-6.  **Resource Management:** A centralized `ResourceManager` (`core.resource_manager`) handles device allocation (CPU/GPU) and basic memory optimization.
-7.  **Base Classes & Interfaces:** Standardized interfaces (`ModelInterface`, `AttackInterface`, `DefenseInterface`, `DatasetInterface`, `BaseVisualizer`) and base classes (`BaseModel`, `BaseAttack`, `BaseDefense`, `BaseDataset`) provide common functionalities and reduce code duplication.
-8.  **Phase-Based Experiments:** The `ExperimentRunner` (`experiment.experiment_runner`) orchestrates experiments through configurable phases (e.g., initial benign traffic, attack, post-attack benign traffic), allowing for complex and flexible experimental designs.
-9.  **Support for Distributed Attacks:** The `distributed/` module provides tools like `DistributedAttackManager` and `CoordinationInterface` (e.g., `RoundRobinCoordinator`) to simulate attacks originating from multiple clients.
-10. **Integrated Visualization:** A dedicated `visualization/` module with a factory and specific visualizers (`AttackVisualizer`, `ModelComparisonVisualizer`, `DetectionVisualizer`) for analyzing results.
-11. **Utilities:** Includes helpers for logging (`utils.logging_utils`), metric calculation (placeholder), and results exporting (`utils.export_utils` to JSON, CSV, Markdown).
+The basic workflow of the framework is designed for maximum flexibility and reproducibility. Each experiment is defined in a single YAML configuration file, which serves as a central blueprint. The `ExperimentRunner` orchestrates the process: it initializes a `DataHandler`, the `Target Model`, and any `Defense` mechanisms. The model is wrapped in a `DefendedModel` object, creating a protected environment that the `Attack` component interacts with. The `ExperimentRunner` then executes the configured phases (e.g., `AttackPhase`, `BenignSimulationPhase`). Finally, results are passed to the `Visualization` and `Export` modules.
+
+![Architecture Diagram](docs/architecture_diagram.png)
+
+## Core Principles for Decoupling and Extensibility
+
+To achieve a modular architecture where components can be flexibly exchanged at runtime, the framework relies on three central mechanisms:
+
+1.  **Interfaces and Base Classes:** Abstract base classes (`BaseAttack`, `BaseModel`, etc.) define a consistent "contract" for all components. This ensures that the `ExperimentRunner` can handle any component uniformly, promoting code reuse and a predictable API.
+2.  **Factory Design Pattern:** Components are dynamically instantiated via factories (`core/factory.py`) based on the YAML configuration. This dependency injection approach is crucial for flexibility, allowing attacks, models, or defenses to be swapped easily without changing the core code.
+3.  **Dynamic Registration System:** A registry system (`core/registry.py`) with decorators allows new components to be made available to the factories automatically. By adding a decorator like `@attack_registry.register("my_new_attack")` to a new class, it becomes immediately usable in configuration files, making the framework highly extensible.
 
 ## Directory Structure
 
@@ -112,59 +110,25 @@ model_stealing_detection_framework/
 └── README.md
 ```
 
-## Core Components
+## Advanced Experimentation Capabilities
 
-*   **`main.py`**: Entry point to run experiments using command-line arguments.
-*   **`core/`**: Contains fundamental building blocks:
-    *   **Factories**: For creating instances of models, attacks, datasets, defenses, visualizers.
-    *   **Registry**: For dynamic registration and discovery of components.
-    *   **ConfigValidator**: For validating experiment configuration files.
-    *   **ResourceManager**: For managing compute resources (CPU/GPU).
-*   **`experiment/experiment_runner.py:ExperimentRunner`**: Orchestrates the entire experimental workflow, from setup to execution of phases, visualization, and results export. It uses a phase-based system for flexibility.
-*   **`experiment/experiment_runner.py:ExperimentPhase`**: Defines different stages of an experiment, like `AttackPhase` or `BenignSimulationPhase`.
+*   **Phase-Based Experiments:** The `ExperimentRunner` uses a phase system (e.g., `AttackPhase`, `BenignSimulationPhase`) defined in the config file. This allows for complex scenarios, such as simulating benign traffic before, during, and after an attack to evaluate a defense's behavior over time.
+*   **Distributed Attack Simulation:** The `DistributedAttackManager` can simulate attacks from a large number of clients (`num_clients`). It uses coordination strategies (e.g., `round_robin`) to manage queries, enabling research into the scalability of attacks and defenses against decentralized threats.
+*   **Mixed Traffic Simulation:** By combining the `AttackPhase` with the `BenignSimulationPhase` (which uses the `BenignUser` simulator), the framework can test the robustness of defenses under realistic conditions with a mix of malicious and legitimate queries.
 
-## Implemented Components
+## Integrated Analysis and Result Export
 
-### Models
-*   **`models/mnist_model.py`**: A Convolutional Neural Network for MNIST digit classification.
-*   **`models/ereno_model.py`**: A Multi-Layer Perceptron for tabular data classification (e.g., ERENO IDS dataset).
-*   **`models/defended_model.py`**: A wrapper that integrates a defense mechanism with a target model.
+Standardized evaluation is integrated directly into the experimental workflow.
 
-### Datasets
-*   **`data/mnist_dataset.py`**: Handles loading, preprocessing, and serving the MNIST dataset.
-*   **`data/ereno_dataset.py`**: Handles loading and preprocessing of the ERENO dataset (ARFF format).
-
-### Attacks
-All attacks inherit from `BaseAttack` and implement the `AttackInterface`.
-*   **`attacks/whitebox/jacobian_based_attack.py`**: Model extraction using Jacobian matrix substitution.
-*   **`attacks/blackbox/papernot_attack.py`**: Implements Papernot's model extraction with iterative refinement and data augmentation.
-*   **`attacks/blackbox/prada_attack.py`**: Implements the PRADA attack strategy with hyperparameter optimization and T-RND M-I-FGSM based synthetic data generation.
-*   **`attacks/blackbox/tramer_linesearch_attack.py`**: Implements Tramèr et al.'s line-search retraining attack.
-*   Adversarial utility functions (e.g., M-I-FGSM) are located in `attacks/utils/`.
-
-### Defenses
-All defenses inherit from `BaseDefense` and implement the `DefenseInterface`.
-*   **`defenses/prada_defense.py`**: Implementation of the PRADA (Global) defense mechanism for detecting model stealing attacks.
-*   *(Placeholder for future defenses like FDINet, SAME)*
-
-### Simulators
-*   **`simulators/benign_user.py`**: Simulates benign user queries to the target model, useful for evaluating defense mechanisms under mixed traffic.
-
-### Distributed Capabilities
-*   **`distributed/distributed_attack_manager.py`**: Manages and coordinates queries from multiple simulated attacker (or benign) clients.
-*   **`distributed/round_robin.py`**: A round-robin strategy for client query coordination.
-
-### Visualization
-*   **`visualization/attack_visualizer.py`**: Generates plots for attack query distributions, decision boundaries with queries, and UMAP projections (static and animated).
-*   **`visualization/detection_visualizer.py`**: Generates plots for defense mechanism performance, such as ROC/PR curves, D_min distributions, and query patterns.
-*   **`visualization/model_comparison_visualizer.py`**: Compares original and stolen models regarding predictions, confidence, decision boundaries, and feature importance.
+*   **Visualization Module:** Activated via the `visualization` block in the config, this module automatically generates plots and graphs. A `VisualizerFactory` instantiates specific visualizers (`AttackVisualizer`, `ModelComparisonVisualizer`, `DetectionVisualizer`) to analyze attack progression, compare stolen and target models, or evaluate defense performance (e.g., ROC curves).
+*   **Export Module:** At the end of an experiment, the `export_results` function collects all configurations, metrics, and results and saves them in structured formats like `json`, `csv`, and `markdown`, as specified in the `export_formats` list in the config.
 
 ## Running an Experiment
 
-Experiments are primarily run using `main.py` with a YAML configuration file.
+Experiments are run from the command line using `main.py` and a YAML configuration file.
 
 1.  **Create a Configuration File:**
-    Define your experiment parameters (target model, dataset, attack, defense, phases, etc.) in a YAML file (see `configs/` directory for examples).
+    Define your experiment in a YAML file. See the `examples/` directory for templates.
 
     ```yaml
     # example_config.yaml
@@ -173,36 +137,15 @@ Experiments are primarily run using `main.py` with a YAML configuration file.
 
     target_model_params:
       model_name: "mnist_model"
-      module: "models.mnist_model"
-      class_name: "MNISTModel"
-      args: {input_shape:, num_classes: 10}
-      train_new: true
-      training_epochs: 5
-      model_filename: "my_target_mnist.pth"
+      # ...
     
     data_params:
       dataset_type: "mnist_dataset"
-      module: "data.mnist_dataset"
-      class_name: "MNISTDataset"
-      data_path: "./data"
-      args: {download: true, resize: true, target_size:}
-      batch_size: 64
-      initial_seed_size: 200
+      # ...
 
     attack_params:
-      attack_type: "jacobian_based_attack" # Or "prada_attack", etc.
-      module: "attacks.jacobian_based_attack"
-      class_name: "JacobianBasedAttack"
-      attack_name: "JacobianOnMyMNIST"
-      substitute_model_params:
-        model_name: "mnist_model"
-        module: "models.mnist_model"
-        class_name: "MNISTModel"
-        args: {input_shape:, num_classes: 10}
-      args:
-        epochs_substitute: 10 
-        # ... other attack-specific args
-      store_query_history: true
+      attack_type: "jacobian_based_attack"
+      # ...
 
     defense_params:
       enabled: false 
@@ -223,37 +166,21 @@ Experiments are primarily run using `main.py` with a YAML configuration file.
     *   `--debug`: Enable debug level logging.
 
 3.  **Output:**
-    The framework will create a timestamped experiment directory within the output directory, containing:
-    *   `config_used.yaml`: Copy of the experiment configuration.
-    *   `logs/`: Log files.
-    *   `models/`: Saved target and stolen models.
-    *   `results/`: Exported metrics and results in JSON, CSV, and Markdown.
-    *   `visualizations/`: Generated plots and diagrams.
+    The framework creates a timestamped experiment directory containing logs, models, results (JSON, CSV, Markdown), and visualizations.
 
 ## Extensibility
 
-The framework is designed for easy extension:
+To extend the framework:
 
-*   **New Models:** Implement the `ModelInterface` (or inherit from `BaseModel`) and register with `@model_registry.register("your_model_name")`.
-*   **New Datasets:** Implement `DatasetInterface` (or inherit from `BaseDataset`) and register with `@dataset_registry.register("your_dataset_type")`.
-*   **New Attacks:** Implement `AttackInterface` (or inherit from `BaseAttack`) and register with `@attack_registry.register("your_attack_type")`.
-*   **New Defenses:** Implement `DefenseInterface` (or inherit from `BaseDefense`) and register with `@defense_registry.register("your_defense_type")`.
+*   **New Models/Datasets/Attacks/Defenses:** Implement the corresponding interface (e.g., `AttackInterface`), inherit from the base class (e.g., `BaseAttack`), and register your new component with its decorator (e.g., `@attack_registry.register("your_attack_type")`).
 *   **New Visualizers:** Inherit from `BaseVisualizer` and register with `@visualizer_registry.register("your_visualizer_type")`.
 *   **New Coordination Strategies:** Implement `CoordinationInterface` and register with `@coordination_registry.register("your_strategy_name")`.
 
-## Benefits for Research
+## Future Work
 
-1.  **Simplified Extensibility:** Easily add new attacks, defenses, models, or datasets.
-2.  **Improved Reproducibility:** Standardized configuration and validation ensure experiments can be reliably repeated.
-3.  **Efficient Resource Usage:** Optimized GPU and memory management.
-4.  **Flexible Experiment Design:** Phase-based experiments allow for complex scenarios with configurable components.
-5.  **Higher Code Quality:** Reduced code duplication and improved consistency through base classes and interfaces.
-
-## Future Work & Next Steps
-
-1.  **Comprehensive API Documentation:** Generate detailed API documentation for all modules and classes.
-2.  **Tutorials:** Develop tutorials for common research scenarios (e.g., setting up a new attack, evaluating a defense).
+1.  **Comprehensive API Documentation:** Generate detailed API documentation for all modules.
+2.  **Tutorials:** Develop tutorials for common research scenarios.
 3.  **Automated Testing:** Expand unit and integration tests for all components.
-4.  **Integration of More Defenses:** Implement and integrate other state-of-the-art defense mechanisms like FDINet, SAME.
-5.  **Advanced Distributed Strategies:** Explore and implement more sophisticated coordination strategies for distributed attacks.
+4.  **Integration of More Defenses:** Implement other state-of-the-art defense mechanisms.
+5.  **Advanced Distributed Strategies:** Explore more sophisticated coordination strategies.
 6.  **Metric Expansion:** Add a broader range of metrics for evaluating attack success and defense effectiveness.
