@@ -49,7 +49,8 @@ class DeepFoolAttack:
     
     def generate_adversarial(self, model: nn.Module, inputs: torch.Tensor, 
                            data_range: Tuple[float, float] = (0.0, 1.0),
-                           feature_metadata: Optional[Dict] = None) -> torch.Tensor:
+                           feature_metadata: Optional[Dict] = None,
+                           config: Optional[Dict] = None) -> torch.Tensor:
         """
         Generate adversarial examples using DeepFool.
         
@@ -58,147 +59,131 @@ class DeepFoolAttack:
             inputs: Input samples to perturb
             data_range: Valid range for input data
             feature_metadata: Metadata about features (for tabular data)
+            config: Configuration dictionary
             
         Returns:
             Adversarial examples
         """
         model.eval()
+        device = next(model.parameters()).device
+        inputs = inputs.to(device)
         adversarial_samples = []
         
         for i in range(inputs.size(0)):
-            sample = inputs[i:i+1].clone().to(self.device)
-            sample.requires_grad_(True)
+            sample = inputs[i:i+1].clone().detach().requires_grad_(True)
             
             adv_sample = self._deepfool_single_sample(
-                model, sample, data_range, feature_metadata
+                model=model,
+                sample=sample,
+                feature_metadata=feature_metadata or {},
+                config=config or {}
             )
-            adversarial_samples.append(adv_sample.cpu())
+            adversarial_samples.append(adv_sample)
         
         return torch.cat(adversarial_samples, dim=0)
     
     def _deepfool_single_sample(self, model: nn.Module, sample: torch.Tensor,
-                               data_range: Tuple[float, float],
-                               feature_metadata: Optional[Dict] = None) -> torch.Tensor:
+                               feature_metadata: Dict[str, Any],
+                               config: Dict[str, Any]) -> torch.Tensor:
         """
-        Apply DeepFool to a single sample.
-        
-        Args:
-            model: Target model
-            sample: Single input sample
-            data_range: Valid range for input data
-            feature_metadata: Metadata about features
-            
-        Returns:
-            Adversarial example
+        Internal DeepFool implementation for a single sample.
         """
-        original_sample = sample.clone()
-        perturbed_sample = sample.clone()
-        perturbed_sample.requires_grad_(True)
-        
+        device = next(model.parameters()).device
+        model.eval()
+
+        # Ensure the input sample is on the correct device and detached
+        perturbed_sample = sample.clone().detach().to(device)
+
         # Get initial prediction
         with torch.no_grad():
             initial_logits = model(perturbed_sample)
-            initial_pred = torch.argmax(initial_logits, dim=1).item()
+            initial_pred = initial_logits.argmax().item()
         
-        num_classes = initial_logits.size(1)
-        
-        for iteration in range(self.max_iterations):
-            # Ensure gradient computation is enabled
-            perturbed_sample = perturbed_sample.detach().requires_grad_(True)
+        current_pred = initial_pred
+        loop_i = 0
+
+        # Main loop to find the perturbation
+        while current_pred == initial_pred and loop_i < self.max_iterations:
             
-            # Forward pass
+            # We need gradients for this iteration's sample
+            perturbed_sample.requires_grad = True
+            
+            # Perform a single forward pass to get all logits
             logits = model(perturbed_sample)
-            current_pred = torch.argmax(logits, dim=1).item()
             
-            # Check if we've successfully changed the prediction
-            if current_pred != initial_pred:
-                logger.debug(f"DeepFool converged after {iteration} iterations")
+            # --- SEMANTIC MATCH WITH ORIGINAL DEEPFOOL ---
+            # 1. Get the gradient for the original predicted class
+            logits[0, initial_pred].backward(retain_graph=True)
+            # grad_orig might be None if the output is not dependent on the input
+            if perturbed_sample.grad is None:
+                logger.warning("Gradient for original prediction is None. Stopping.")
                 break
-            
-            # Compute gradients for all classes
-            gradients = []
-            for k in range(num_classes):
+            grad_orig = perturbed_sample.grad.data.clone()
+
+            min_pert = float('inf')
+            best_pert_vector = None
+
+            # 2. Loop through other classes to find the closest boundary
+            for k in range(logits.size(1)):
                 if k == initial_pred:
                     continue
+
+                # Zero out gradients before the next backward pass
+                perturbed_sample.grad.zero_()
+
+                # 3. Get the gradient for the current target class k
+                logits[0, k].backward(retain_graph=True)
+                if perturbed_sample.grad is None:
+                    continue # Skip if no gradient exists
                 
-                # Zero gradients
-                if perturbed_sample.grad is not None:
-                    perturbed_sample.grad.zero_()
-                
-                # Compute gradient of (f_k - f_original_class)
-                diff = logits[0, k] - logits[0, initial_pred]
-                diff.backward(retain_graph=True)
-                
-                if perturbed_sample.grad is not None:
-                    grad = perturbed_sample.grad.clone()
-                    gradients.append((k, grad, diff.item()))
-            
-            if not gradients:
-                logger.warning("No gradients computed, stopping DeepFool")
+                grad_k = perturbed_sample.grad.data.clone()
+
+                # 4. Calculate perturbation direction (w_k) and magnitude (f_k)
+                w_k = grad_k - grad_orig  # Difference of gradients
+                f_k = logits[0, k] - logits[0, initial_pred]  # Difference of logits
+
+                # Calculate the perturbation magnitude (l2 norm)
+                pert_k = abs(f_k.item()) / (torch.linalg.norm(w_k.flatten()) + 1e-8)
+
+                # Check if this is the smallest perturbation found so far
+                if pert_k < min_pert:
+                    min_pert = pert_k
+                    best_pert_vector = w_k
+            # --- END OF SEMANTIC MATCH ---
+
+            if best_pert_vector is None:
+                # This is the cause of your warning. It means no valid w_k was found.
+                logger.warning("DeepFool could not find a valid perturbation vector. Stopping iteration.")
                 break
+
+            # Compute the final perturbation for this iteration
+            # Note: The original adds a small epsilon for stability, min_pert is already small.
+            perturbation_step = (min_pert * best_pert_vector / (torch.linalg.norm(best_pert_vector) + 1e-8))
             
-            # Find the closest decision boundary
-            min_distance = float('inf')
-            best_perturbation = None
+            # Detach before applying the update
+            perturbed_sample = (perturbed_sample.detach() + perturbation_step).to(device)
+
+            # Check the new prediction
+            with torch.no_grad():
+                current_pred = model(perturbed_sample).argmax().item()
             
-            for k, grad, diff_value in gradients:
-                if self.norm_type == "l2":
-                    # L2 norm: distance = |diff| / ||grad||_2
-                    grad_norm = torch.norm(grad.flatten())
-                    if grad_norm > 1e-8:  # Avoid division by zero
-                        distance = abs(diff_value) / grad_norm
-                        perturbation = (diff_value / (grad_norm * grad_norm)) * grad
-                    else:
-                        continue
-                elif self.norm_type == "linf":
-                    # L∞ norm: distance = |diff| / ||grad||_∞
-                    grad_norm = torch.max(torch.abs(grad.flatten()))
-                    if grad_norm > 1e-8:
-                        distance = abs(diff_value) / grad_norm
-                        perturbation = (diff_value / grad_norm) * torch.sign(grad)
-                    else:
-                        continue
-                
-                if distance < min_distance:
-                    min_distance = distance
-                    best_perturbation = perturbation
-            
-            if best_perturbation is None:
-                logger.warning("No valid perturbation found, stopping DeepFool")
-                break
-            
-            # Apply perturbation with overshoot
-            perturbation = (1 + self.overshoot) * best_perturbation
-            perturbed_sample = perturbed_sample.detach() + perturbation
-            
-            # Clamp to valid range
-            min_val, max_val = data_range
-            perturbed_sample = torch.clamp(perturbed_sample, min_val, max_val)
-            
-            # Apply feature-specific constraints if available
-            if feature_metadata is not None:
-                perturbed_sample = self._apply_feature_constraints(
-                    perturbed_sample, feature_metadata
-                )
+            loop_i += 1
+
+        # Apply the final overshoot and detach
+        # The total perturbation is implicitly accumulated in perturbed_sample
+        final_perturbed_sample = sample + (1 + self.overshoot) * (perturbed_sample - sample)
+        final_perturbed_sample = final_perturbed_sample.detach()
+
+        # Apply patching to the final adversarial example
+        # attack_config = config.get("attack_params", {})
+        patched_sample = apply_tabular_corrections(final_perturbed_sample, feature_metadata, device)
         
-        return perturbed_sample.detach()
-    
-    def _apply_feature_constraints(self, sample: torch.Tensor, 
-                                  feature_metadata: Dict) -> torch.Tensor:
-        """
-        Apply feature-specific constraints for tabular data.
-        
-        Args:
-            sample: Sample to constrain
-            feature_metadata: Metadata about features
-        
-        Returns:
-            Constrained sample
-        """
-        constrained_sample = apply_tabular_corrections(sample, feature_metadata, self.device)
-        if feature_metadata.get("dataset_name_for_specific_corrections") == "ERENO":
-            constrained_sample = apply_ereno_specific_corrections(constrained_sample, feature_metadata, self.device)
-        return constrained_sample
+        # RAC Patching removed as per user request
+        # use_rac_patching = attack_config.get("use_rac_patching", False)
+        # if rac_model and use_rac_patching:
+        #     patched_sample = apply_rac_patching(patched_sample, rac_model)
+            
+        return patched_sample
 
 
 class AdversarialAugmenter:
