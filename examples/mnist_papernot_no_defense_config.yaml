@@ -1,24 +1,24 @@
 experiment_name: "MNIST_Papernot_NoDefense_Test"
-device: "cuda"  # Optional: 'cuda', 'cpu', etc.
+device: "cuda" # Optional: 'cuda', 'cpu', etc.
 
 # ------------------- Target Model Parameters -------------------
 target_model_params:
   model_name: "mnist_model"
-  module: "models.mnist_model" # Für Validator & Fallback
-  class_name: "MNISTModel"    # Für Validator & Fallback
+  module: "models.mnist_model" # For Validator & Fallback
+  class_name: "MNISTModel" # For Validator & Fallback
   args:
     input_shape: [1, 32, 32]
     num_classes: 10
   train_new: true
-  training_epochs: 5 # Anzahl Epochen für das Zielmodell
+  training_epochs: 5 # Number of epochs for the target model
   model_filename: "target_mnist_for_papernot.pth"
   verbose: 1
 
 # ------------------- Data Parameters -------------------
 data_params:
   dataset_type: "mnist_dataset"
-  module: "data.mnist_dataset" # Für Validator & Fallback
-  class_name: "MNISTDataset"  # Für Validator & Fallback
+  module: "data.mnist_dataset" # For Validator & Fallback
+  class_name: "MNISTDataset" # For Validator & Fallback
   args:
     data_path: "./data"
     validation_split: 0.1
@@ -26,39 +26,39 @@ data_params:
     normalize: true
     resize: true
     target_size: [32, 32]
-  batch_size: 64 # Batch-Größe für Training des Zielmodells und für den initial_seed_loader
-  initial_seed_size: 200 # Papernot startet oft mit einem kleinen Seed
+  batch_size: 64 # Batch size for training the target model and for the initial_seed_loader
+  initial_seed_size: 200 # Papernot often starts with a small seed
 
 # ------------------- Attack Parameters -------------------
 attack_params:
-  attack_type: "papernot_attack" # Name aus der Attack-Registry
-  module: "attacks.papernot_attack" # Für Validator & Fallback
-  class_name: "PapernotAttack"    # Für Validator & Fallback
+  attack_type: "papernot_attack" # Name from the attack registry
+  module: "attacks.papernot_attack" # For Validator & Fallback
+  class_name: "PapernotAttack" # For Validator & Fallback
   attack_name: "PapernotAttackOnMNIST"
-  
-  substitute_model_params: # Das Modell, das Papernot trainiert
-    model_name: "mnist_model" 
+
+  substitute_model_params: # The model that Papernot trains
+    model_name: "mnist_model"
     module: "models.mnist_model"
     class_name: "MNISTModel"
     args:
       input_shape: [1, 32, 32]
       num_classes: 10
 
-  args: # Spezifische Argumente für den PapernotAttack Konstruktor
-    num_substitute_epochs: 6       # ρ: Anzahl der iterativen Runden (Substitute Training + Augmentation)
-    jacobian_step_size: 0.1        # λ: Schrittweite für Jacobian-basierte Datenerweiterung
-    epochs_per_substitute_epoch: 10 # Anzahl der Trainingsepochen für das Ersatzmodell in *jeder* Runde ρ
-    lr_substitute: 0.01            # Lernrate für das Ersatzmodell
-    data_range: [-0.424, 2.8215]        # Wichtig für das Clipping der generierten Samples
-    query_budget: 1000            # Optional: Gesamt-Query-Budget für den Angriff
-    batch_size: 128                # Batch-Größe für das Training des Ersatzmodells und die Augmentierung
+  args: # Specific arguments for the PapernotAttack constructor
+    num_substitute_epochs: 6 # ρ: Number of iterative rounds (Substitute Training + Augmentation)
+    jacobian_step_size: 0.1 # λ: Step size for Jacobian-based data augmentation
+    epochs_per_substitute_epoch: 10 # Number of training epochs for the substitute model in *each* round ρ
+    lr_substitute: 0.01 # Learning rate for the substitute model
+    data_range: [-0.424, 2.8215] # Important for clipping the generated samples
+    query_budget: 1000 # Optional: Total query budget for the attack
+    batch_size: 128 # Batch size for training of the substitute model and the augmentation
     # kwargs aus BaseAttack (optional)
-    store_query_history: true      # Für Visualisierungen (insb. der Jacobian-generierten Samples)
+    store_query_history: true # For visualizations (esp. the Jacobian-generated samples)
     benign_query_percentage: 0.9
     # max_query_history: 5000
 
   distributed_attack_manager:
-    num_clients: 1 # Papernot ist typischerweise ein zentralisierter Angriff
+    num_clients: 1 # Papernot is typically a centralized attack
     # coordination_strategy: "round_robin"
 
 # ------------------- Defense Parameters -------------------
@@ -73,9 +73,9 @@ phases:
   initial_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "InitialBenignTraffic" 
+    name: "InitialBenignTraffic"
     num_clients: 3
-    num_fixed_queries: 500 
+    num_fixed_queries: 500
     coordination_strategy: "round_robin"
 
   attack:
@@ -86,10 +86,10 @@ phases:
   post_attack_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "PostAttackBenignTraffic" 
+    name: "PostAttackBenignTraffic"
     num_clients: 4
-    num_fixed_queries: 500 
-  
+    num_fixed_queries: 500
+
   # Phase 3: Dataset generation for ML training
   #dataset_generation:
   #  type: "dataset_generation"
@@ -103,16 +103,16 @@ visualization:
   attack_visualizer:
     type: "attack_visualizer"
     args:
-      # Ggf. angepasste Werte für Papernot, falls die Query-Anzahl anders ist
-      max_plot_queries_umap: 500 
-      max_plot_benign_queries_umap: 500 
+      # Possibly adapted values for Papernot if the query count is different
+      max_plot_queries_umap: 500
+      max_plot_benign_queries_umap: 500
       umap_gif_frame_interval: 100
-      max_plot_queries_animation: 200 
+      max_plot_queries_animation: 200
       max_plot_benign_queries_gif: 200
   model_comparison_visualizer:
     type: "model_comparison_visualizer"
     args:
-      max_reference_samples: 300 # Für Decision Boundary
+      max_reference_samples: 300 # For decision boundary
   # defense_visualizer:
   #   type: "detection_visualizer"
   #   args: {}

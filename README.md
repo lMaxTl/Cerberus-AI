@@ -41,12 +41,14 @@ model_stealing_detection_framework/
 │   ├── whitebox/
 │   │   └── jacobian_based_attack.py
 │   ├── utils/
+│   │   ├── active_learning.py
+│   │   ├── adversarial_augmentation.py
 │   │   ├── non_targeted_mifgsm.py
 │   │   ├── targeted_mifgsm.py
 │   │   |── targeted_fgsm.py
-|   │   |── non_targeted_fgsm.py
-|   │   |── targeted_ifgsm.py
-|   │   |── non_targeted_ifgsm.py
+│   │   |── non_targeted_fgsm.py
+│   │   |── targeted_ifgsm.py
+│   │   |── non_targeted_ifgsm.py
 │   │   └── papernot_saliency_map.py
 │   ├── base_attack.py        # Base class for attacks
 ├── core/                     # Core components
@@ -58,6 +60,7 @@ model_stealing_detection_framework/
 │   └── validation.py         # Validation utilities
 ├── data/                     # Data handling components
 │   ├── __init__.py
+│   ├── *place_for_data/*
 │   ├── interfaces/
 │   │   └── data_interface.py
 │   ├── base_dataset.py       # Base class for datasets
@@ -76,7 +79,15 @@ model_stealing_detection_framework/
 │   ├── interfaces/
 │   │   └── defense_interface.py
 │   ├── base_defense.py       # Base class for defenses
-│   └── prada_defense.py
+│   ├── cluster_defense.py
+│   ├── cluster_group_defense.py
+│   ├── cnn_rf_defense.py
+│   ├── entropy_defense.py
+│   ├── fdinet_defense.py
+│   ├── prada_client_defense.py
+│   ├── prada_defense.py
+│   ├── tensor_defense.py
+│   └── tensor_with_feature_defense.py
 ├── distributed/              # Components for distributed attacks
 │   ├── __init__.py
 │   ├── interfaces/
@@ -93,8 +104,10 @@ model_stealing_detection_framework/
 │   └── benign_user.py
 ├── utils/                    # Utility functions and classes
 │   ├── __init__.py
+│   ├── export_utils.py
+│   ├── fdinet_integration.py
 │   ├── logging_utils.py
-│   └── export_utils.py
+│   └── tabular_patching.py
 ├── visualization/            # Visualization components
 │   ├── __init__.py
 │   ├── interfaces/
@@ -102,12 +115,19 @@ model_stealing_detection_framework/
 │   ├── visualizer_factory.py
 │   ├── attack_visualizer.py
 │   ├── detection_visualizer.py
-│   └── model_comparison_visualizer.py
+│   ├── model_comparison_visualizer.py
+│   └── prada_detection_visualizer.py
 ├── tests/                    # Tests and validation scripts
 │   ├── __init__.py
 │   ├── utils/
 │   │   └── dummy_model.py
-│   └── # (debug scripts, integration tests)
+│   ├── debug_model_comparison.py
+│   ├── debug_visualization.py
+│   ├── integration_test.py
+│   ├── test_export_utils.py
+│   ├── validate_attacks.py
+│   ├── validate_models_datasets.py
+│   └── validate_visualization.py
 ├── main.py                   # Main entry point for running experiments
 └── README.md
 ```

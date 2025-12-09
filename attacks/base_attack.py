@@ -97,7 +97,7 @@ class BaseAttack(AttackInterface):
         self.store_query_history = kwargs.get('store_query_history', False)
         self.max_query_history = kwargs.get('max_query_history', sys.maxsize) 
         
-        # NEW: Query sequence tracking for attack detection
+        # Query sequence tracking for attack detection
         self.query_sequence_counter = 0
         
         # Performance metrics
@@ -114,7 +114,7 @@ class BaseAttack(AttackInterface):
         if self.benign_query_percentage > 0 and self.benign_user_validation_loader is not None:
             self.benign_user = BenignUser(
                 validation_loader=self.benign_user_validation_loader,
-                target_model=self.target_model, # This will be wrapped by BenignModelWrapper inside BenignUser
+                target_model=self.target_model, 
                 distributed_manager=self.distributed_attack_manager,
                 device=str(self.device)
             )

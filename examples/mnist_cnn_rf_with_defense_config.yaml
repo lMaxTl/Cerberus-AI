@@ -61,22 +61,11 @@ defense_params:
   enabled: true
   defense_type: "cnn_rf_defense"
   args:
-    # Optional: Pfad zu CNN-Gewichten (state_dict). Falls weggelassen, Random-Init wird verwendet.
     cnn_state_dict_path: "./notebooks/cnn_pca_state_dict.pt"
-
-    # RF-Model aus dem Notebook (wird standardmäßig hier erwartet)
     rf_model_path: "./notebooks/rf_group_models/rf_with_cnn_embeddings.joblib"
-
-    # Fensterlänge für Embedding (muss mit Notebook-Training kompatibel sein)
     window: 8
-
-    # Maximale Historie (für PCA/Cluster-Features und PCA-Zeitreihe)
     max_history: 5000000
-
-    # Detection-Threshold auf RF-Score
     detection_threshold: 0.5
-
-    # Optional: Verlaufsdaten speichern (BaseDefense)
     store_history: true
     max_history_size: 200000
 

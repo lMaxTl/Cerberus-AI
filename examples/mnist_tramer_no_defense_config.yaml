@@ -1,5 +1,5 @@
 experiment_name: "MNIST_Tramer_NoDefense"
-device: "cuda"  # Optional: 'cuda', 'cpu', etc.
+device: "cuda" # Optional: 'cuda', 'cpu', etc.
 
 # ------------------- Target Model Parameters -------------------
 target_model_params:
@@ -10,7 +10,7 @@ target_model_params:
     input_shape: [1, 32, 32]
     num_classes: 10
   train_new: true
-  training_epochs: 3 # Ggf. mehr Epochen für ein stabileres Zielmodell
+  training_epochs: 3 # Possibly more epochs for a more stable target model
   model_filename: "target_mnist_tramer_base.pth"
   verbose: 1
 
@@ -19,52 +19,52 @@ data_params:
   dataset_type: "mnist_dataset"
   module: "data.mnist_dataset"
   class_name: "MNISTDataset"
-  
+
   args:
     data_path: "./data"
     validation_split: 0.1
     download: true
-    normalize: true # Wichtig, wenn epsilon_fgsm auf kleinen Werten basiert
+    normalize: true # Important if epsilon_fgsm is based on small values
     resize: true
     target_size: [32, 32]
-  batch_size: 128 # PRADA trainiert oft mit größeren Batches
-  initial_seed_size: 100 # Wie im PRADA Paper oft als Startpunkt genannt
+  batch_size: 128 # PRADA often trains with larger batches
+  initial_seed_size: 100 # Often mentioned as a starting point in the PRADA paper
 
 # ------------------- Attack Parameters -------------------
 attack_params:
-  attack_type: "tramer_linesearch_attack" # Name aus der Attack-Registry
-  module: "attacks.blackbox.tramer_linesearch_attack" # Pfad zu Ihrer PradaAttack-Implementierung
+  attack_type: "tramer_linesearch_attack" # Name from the attack registry
+  module: "attacks.blackbox.tramer_linesearch_attack" # Path to your PradaAttack implementation
   class_name: "TramerLineSearchAttack"
   attack_name: "Tramer_MNIST_Extraction"
-  
-  substitute_model_params: # Das Modell, das PRADA zu stehlen versucht
-    model_name: "mnist_model" # Oft dieselbe Architektur wie das Ziel
+
+  substitute_model_params: # The model that PRADA tries to steal
+    model_name: "mnist_model" # Often the same architecture as the target
     module: "models.mnist_model"
     class_name: "MNISTModel"
     args:
       input_shape: [1, 32, 32]
       num_classes: 10
 
-  args: # Spezifische Argumente für den PradaAttack Konstruktor
-    total_budget: 1000 # Gesamtbudget für den Angriff
-    initial_random_budget_fraction: 0.1 # Anteil des Budgets für zufällige Abfragen
-    boundary_search_budget_fraction: 0.9 # Anteil des Budgets für die Grenzwertsuche
-    boundary_attack_params: # Parameter für die Grenzwertsuche
-      num_iter: 100 # Anzahl der Schritte für die Grenzwertsuche
-      alpha: 0.01 # Schrittgröße für die Grenzwertsuche
-      epsilon: 0.1 # Maximale Störung für die Grenzwertsuche
-    temp_epochs_substitute: 3 # Anzahl der Epochen für das Substitutionsmodell
-    temp_lr_substitute: 0.01 # Lernrate für das Substitutionsmodell
+  args: # Specific arguments for the PradaAttack constructor
+    total_budget: 1000 # Total budget for the attack
+    initial_random_budget_fraction: 0.1 # Fraction of the budget for random queries
+    boundary_search_budget_fraction: 0.9 # Fraction of the budget for boundary search
+    boundary_attack_params: # Parameters for boundary search
+      num_iter: 100 # Number of steps for boundary search
+      alpha: 0.01 # Step size for boundary search
+      epsilon: 0.1 # Maximum perturbation for boundary search
+    temp_epochs_substitute: 3 # Number of epochs for the substitute model
+    temp_lr_substitute: 0.01 # Learning rate for the substitute model
     epochs_substitute: 3
-    lr_substitute: 0.01 # Lernrate für das Substitutionsmodell
-    data_shape: [1, 32, 32] # Eingabeform für das Substitutionsmodell
-    data_range: [-0.424, 2.8215]  # Wertebereich der Eingabedaten
-    store_query_history: true      # Für Visualisierungen
+    lr_substitute: 0.01 # Learning rate for the substitute model
+    data_shape: [1, 32, 32] # Input shape for the substitute model
+    data_range: [-0.424, 2.8215] # Value range of the input data
+    store_query_history: true # For visualizations
     benign_query_percentage: 0.9
     # max_query_history: 10000     # Optional
 
   distributed_attack_manager:
-    num_clients: 1 
+    num_clients: 1
 
 # ------------------- Defense Parameters -------------------
 defense_params:
@@ -78,9 +78,9 @@ phases:
   initial_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "InitialBenignTraffic" 
+    name: "InitialBenignTraffic"
     num_clients: 3
-    num_fixed_queries: 500 
+    num_fixed_queries: 500
     coordination_strategy: "round_robin"
 
   attack:
@@ -91,10 +91,10 @@ phases:
   post_attack_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "PostAttackBenignTraffic" 
+    name: "PostAttackBenignTraffic"
     num_clients: 4
-    num_fixed_queries: 500 
-  
+    num_fixed_queries: 500
+
   # Phase 3: Dataset generation for ML training
   #dataset_generation:
   #  type: "dataset_generation"
@@ -108,16 +108,16 @@ visualization:
   attack_visualizer:
     type: "attack_visualizer"
     args:
-      # Reduzierte Werte für schnellere Visualisierung während des Testens
-      max_plot_queries_umap: 200 
+      # Reduced values for faster visualization during testing
+      max_plot_queries_umap: 200
       max_plot_benign_queries_umap: 200
       umap_gif_frame_interval: 150
-      max_plot_queries_animation: 100 # Max Queries für die GIF-Animation
+      max_plot_queries_animation: 100 # Max queries for the GIF animation
       max_plot_benign_queries_gif: 100
   model_comparison_visualizer:
     type: "model_comparison_visualizer"
     args:
-      max_reference_samples: 300 # Für Decision Boundary Plot
+      max_reference_samples: 300 # For decision boundary plot
       # figsize: [12,10]
   # defense_visualizer:
   #   type: "detection_visualizer"

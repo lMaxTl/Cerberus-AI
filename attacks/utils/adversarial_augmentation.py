@@ -111,7 +111,6 @@ class DeepFoolAttack:
             # Perform a single forward pass to get all logits
             logits = model(perturbed_sample)
             
-            # --- SEMANTIC MATCH WITH ORIGINAL DEEPFOOL ---
             # 1. Get the gradient for the original predicted class
             logits[0, initial_pred].backward(retain_graph=True)
             # grad_orig might be None if the output is not dependent on the input
@@ -149,10 +148,8 @@ class DeepFoolAttack:
                 if pert_k < min_pert:
                     min_pert = pert_k
                     best_pert_vector = w_k
-            # --- END OF SEMANTIC MATCH ---
 
             if best_pert_vector is None:
-                # This is the cause of your warning. It means no valid w_k was found.
                 logger.warning("DeepFool could not find a valid perturbation vector. Stopping iteration.")
                 break
 
@@ -175,14 +172,8 @@ class DeepFoolAttack:
         final_perturbed_sample = final_perturbed_sample.detach()
 
         # Apply patching to the final adversarial example
-        # attack_config = config.get("attack_params", {})
         patched_sample = apply_tabular_corrections(final_perturbed_sample, feature_metadata, device)
         
-        # RAC Patching removed as per user request
-        # use_rac_patching = attack_config.get("use_rac_patching", False)
-        # if rac_model and use_rac_patching:
-        #     patched_sample = apply_rac_patching(patched_sample, rac_model)
-            
         return patched_sample
 
 

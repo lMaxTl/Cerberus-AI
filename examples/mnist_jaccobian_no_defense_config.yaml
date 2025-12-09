@@ -1,64 +1,64 @@
 experiment_name: "MNIST_Jacobian_NoDefense_Test"
-device: "cuda"  # Optional: 'cuda', 'cpu', oder spezifisch 'cuda:0'. Wenn nicht gesetzt, wird automatisch gewählt.
+device: "cuda" # Optional: 'cuda', 'cpu', or specific 'cuda:0'. If not set, it is chosen automatically.
 
 # ------------------- Target Model Parameters -------------------
 target_model_params:
-  model_name: "mnist_model"    # Name aus der Model-Registry
+  model_name: "mnist_model" # Name from the Model Registry
   args:
-    input_shape: [1, 32, 32]   # MNIST-Bilder werden oft auf 32x32 resized
+    input_shape: [1, 32, 32] # MNIST images are often resized to 32x32
     num_classes: 10
-    # model_path: "./pretrained_models/mnist_target.pth" # Optional: Pfad zu vortrainierten Gewichten
-  train_new: true              # true: Modell neu trainieren; false: versuchen von model_filename zu laden
-  training_epochs: 3           # Anzahl Epochen, falls train_new true ist
-  model_filename: "target_mnist_cnn.pth" # Dateiname zum Speichern/Laden im experiment_dir/models
-  verbose: 1                   # Verbosity beim Training
+    # model_path: "./pretrained_models/mnist_target.pth" # Optional: Path to pretrained weights
+  train_new: true # true: Train new model; false: try to load from model_filename
+  training_epochs: 3 # Number of epochs if train_new is true
+  model_filename: "target_mnist_cnn.pth" # Filename for saving/loading in experiment_dir/models
+  verbose: 1 # Verbosity during training
 
 # ------------------- Data Parameters -------------------
 data_params:
-  dataset_type: "mnist_dataset" # Name aus der Dataset-Registry
+  dataset_type: "mnist_dataset" # Name from the Dataset Registry
   args:
-    data_path: "./data"            # Pfad, wo MNIST Daten liegen oder hingeladen werden
+    data_path: "./data" # Path where MNIST data is located or downloaded to
     validation_split: 0.1
-    download: true             # true: MNIST herunterladen, falls nicht vorhanden
+    download: true # true: Download MNIST if not present
     normalize: true
     resize: true
     target_size: [32, 32]
   batch_size: 64
-  initial_seed_size: 50       # Größe des initialen Seed-Datensatzes für den Angriff
+  initial_seed_size: 50 # Size of the initial seed dataset for the attack
 
 # ------------------- Attack Parameters -------------------
 attack_params:
-  attack_type: "jacobian_based_attack" # Name aus der Attack-Registry
-  attack_name: "JacobianAttackOnMNIST" # Benutzerdefinierter Name für diesen spezifischen Angriffslauf
-  
-  substitute_model_params: # Parameter für das zu trainierende Ersatzmodell (Stolen Model)
-    model_name: "mnist_model" # Kann dasselbe Modell wie das Target sein oder ein anderes
-    module: "models.mnist_model" 
+  attack_type: "jacobian_based_attack" # Name from the Attack Registry
+  attack_name: "JacobianAttackOnMNIST" # Custom name for this specific attack run
+
+  substitute_model_params: # Parameters for the substitute model to be trained (Stolen Model)
+    model_name: "mnist_model" # Can be the same model as the target or another one
+    module: "models.mnist_model"
     class_name: "MNISTModel"
     args:
       input_shape: [1, 32, 32]
       num_classes: 10
       # device wird vom ExperimentRunner/AttackFactory gesetzt
 
-  args: # Spezifische Argumente für den JacobianBasedAttack
-    # Diese Argumente müssen mit den __init__ Parametern von JacobianBasedAttack übereinstimmen
-    # (abgesehen von target_model, substitute_model_class, substitute_model_args, etc., die von der Factory gehandhabt werden)
-    fgsm_epsilon: 0.1          # Beispiel: Epsilon für FGSM-ähnliche Schritte im Angriff
-    epochs_substitute: 10      # Epochen zum Trainieren des Ersatzmodells
-    lr_substitute: 0.001       # Lernrate für das Ersatzmodell
+  args: # Specific arguments for the JacobianBasedAttack
+    # These arguments must match the __init__ parameters of JacobianBasedAttack
+    # (except for target_model, substitute_model_class, substitute_model_args, etc., which are handled by the factory)
+    fgsm_epsilon: 0.1 # Example: Epsilon for FGSM-like steps in the attack
+    epochs_substitute: 10 # Epochs for training the substitute model
+    lr_substitute: 0.001 # Learning rate for the substitute model
     # kwargs aus BaseAttack (optional)
     store_query_history: true
     benign_query_percentage: 0.9
     # max_query_history: 5000
 
-  distributed_attack_manager: # Konfiguration für verteilten Angriff (optional)
-    num_clients: 1             # Für einen nicht-verteilten Lauf auf 1 setzen
-    # coordination_strategy: "round_robin" # Standard, wenn nicht angegeben
+  distributed_attack_manager: # Configuration for distributed attack (optional)
+    num_clients: 1 # Set to 1 for a non-distributed run
+    # coordination_strategy: "round_robin" # Default if not specified
 
 # ------------------- Defense Parameters -------------------
 defense_params:
-  enabled: false # Keine Verteidigung aktiv
-  # Wenn enabled: true, dann weitere Parameter hier:
+  enabled: false # No defense active
+  # If enabled: true, then further parameters here:
   defense_type: "prada_defense"
   # args:
   #   threshold: 0.7
@@ -69,9 +69,9 @@ phases:
   initial_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "InitialBenignTraffic" 
+    name: "InitialBenignTraffic"
     num_clients: 3
-    num_fixed_queries: 500 
+    num_fixed_queries: 500
     coordination_strategy: "round_robin"
 
   attack:
@@ -82,10 +82,10 @@ phases:
   post_attack_benign_queries:
     type: "benign_simulation"
     enabled: true
-    name: "PostAttackBenignTraffic" 
+    name: "PostAttackBenignTraffic"
     num_clients: 4
-    num_fixed_queries: 500 
-  
+    num_fixed_queries: 500
+
   # Phase 3: Dataset generation for ML training
   dataset_generation:
     type: "dataset_generation"
@@ -95,10 +95,10 @@ phases:
 
 # ------------------- Visualization Parameters -------------------
 visualization:
-  enabled: false # Globale Aktivierung der Visualisierung
-  # Konfiguration für spezifische Visualizer (optional, Defaults werden verwendet, wenn nicht angegeben)
+  enabled: false # Global activation of visualization
+  # Configuration for specific visualizers (optional, defaults are used if not specified)
   attack_visualizer:
-    type: "attack_visualizer" # Muss in der visualizer_registry registriert sein
+    type: "attack_visualizer" # Must be registered in the visualizer_registry
     args:
       max_plot_queries_umap: 50000
       max_plot_benign_queries_umap: 50000
@@ -108,10 +108,10 @@ visualization:
   model_comparison_visualizer:
     type: "model_comparison_visualizer"
     args:
-      # z.B. figsize: [12, 10] für bestimmte Plots
-  # defense_visualizer: # Würde hier konfiguriert, wenn eine Verteidigung aktiv wäre
+      # e.g. figsize: [12, 10] for specific plots
+  # defense_visualizer: # Would be configured here if a defense was active
   #   type: "detection_visualizer"
   #   args: {}
 
 # ------------------- Export Parameters -------------------
-export_formats: ["json", "csv", "markdown"] # Formate für den Ergebnisexport
+export_formats: ["json", "csv", "markdown"] # Formats for result export

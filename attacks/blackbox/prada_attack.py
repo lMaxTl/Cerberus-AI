@@ -205,7 +205,7 @@ class PradaAttack(BaseAttack):
             val_loader = DataLoader(val_subset, batch_size=cv_batch_size, shuffle=False, pin_memory=(self.device.type == 'cuda'))
 
             try:
-                temp_model_cv.train(train_loader, num_epochs=epochs, verbose=0) # verbose=0 for CV
+                temp_model_cv.train(train_loader, num_epochs=epochs, verbose=0)
                 accuracy = temp_model_cv.evaluate(val_loader)
                 fold_accuracies.append(accuracy)
             except Exception as e:
@@ -330,7 +330,7 @@ class PradaAttack(BaseAttack):
             
             synthetic_samples_list.append(torch.stack(batch_synthetic_for_this_input_batch, dim=0))
 
-        #substitute_nn_model.train() # Zurück in den Train-Modus
+        #substitute_nn_model.train()
         logger.info(f"Generated {len(synthetic_samples_list)} batches of synthetic samples.")
         logger.info(f"Total adversarial examples created: {adv_example_count}, "
                     f"successful attacks: {successful_adv_attacks} ({successful_adv_attacks / adv_example_count * 100:.2f}%)")

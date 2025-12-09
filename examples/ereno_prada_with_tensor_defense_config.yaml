@@ -28,11 +28,11 @@ data_params:
 
 # ------------------- Attack Parameters -------------------
 attack_params:
-  attack_type: "prada_attack" # Name aus der Attack-Registry
+  attack_type: "prada_attack" 
   attack_name: "PRADA_ERENO_TensorExtraction"
 
-  substitute_model_params: # Das Modell, das PRADA zu stehlen versucht
-    model_name: "ereno_model" # Oft dieselbe Architektur wie das Ziel
+  substitute_model_params:
+    model_name: "ereno_model" 
     module: "models.ereno_model"
     class_name: "ERENOModel"
     args:
@@ -41,9 +41,9 @@ attack_params:
       hidden_dims: [128, 64, 32]  
       dropout_rate: 0.3
 
-  args: # Spezifische Argumente für den PradaAttack Konstruktor
+  args: 
     num_duplication_rounds: 2
-    expansion_factor: 4            # k=4 für targeted variants
+    expansion_factor: 4           
     epsilon_mifgsm: 0.3        
     num_iter_mifgsm: 60      
     alpha_mifgsm: 0.0125         
@@ -96,16 +96,15 @@ visualization:
   attack_visualizer:
     type: "attack_visualizer"
     args:
-      # Reduzierte Werte für schnellere Visualisierung während des Testens
       max_plot_queries_umap: 200 
       max_plot_benign_queries_umap: 200
       umap_gif_frame_interval: 150
-      max_plot_queries_animation: 100 # Max Queries für die GIF-Animation
+      max_plot_queries_animation: 100 
       max_plot_benign_queries_gif: 100
   model_comparison_visualizer:
     type: "model_comparison_visualizer"
     args:
-      max_reference_samples: 300 # Für Decision Boundary Plot
+      max_reference_samples: 300 
       # figsize: [12,10]
   defense_visualizer:
     type: "detection_visualizer"
