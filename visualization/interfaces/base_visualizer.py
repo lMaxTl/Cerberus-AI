@@ -13,6 +13,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
+import scienceplots
+from matplotlib.patches import Rectangle
 
 
 from core.registry import visualizer_registry
@@ -53,19 +55,21 @@ class BaseVisualizer(ABC):
         
         This method can be overridden by subclasses to customize the plot style.
         """
-        # Default style settings
-        plt.style.use(self.style_config.get('style', 'seaborn-v0_8-whitegrid'))
-        
-        # Font settings
-        plt.rcParams['font.family'] = self.style_config.get('font_family', 'sans-serif')
-        plt.rcParams['font.size'] = self.style_config.get('font_size', 20)
-        
-        # Figure settings
-        plt.rcParams['figure.figsize'] = self.style_config.get('figure_size', (10, 6))
-        plt.rcParams['figure.dpi'] = self.style_config.get('figure_dpi', 100)
-        
-        # Grid settings
-        plt.rcParams['grid.alpha'] = self.style_config.get('grid_alpha', 0.3)
+        # Plot style configuration
+        plt.rcParams.update({
+            "axes.grid": True,
+            "grid.linestyle": ":",
+            "grid.alpha": 0.7,
+            "font.family": "Computer Modern",
+            "font.size": 9,
+            "axes.labelsize": 9,
+            "xtick.labelsize": 8,
+            "ytick.labelsize": 8,
+            "legend.fontsize": 7,
+            "figure.dpi": 300,
+        })
+
+        plt.style.use(["science", "ieee", 'no-latex'])
         
         logger.debug("Plot style configured")
     
@@ -144,6 +148,9 @@ class BaseVisualizer(ABC):
         save_path = os.path.join(save_dir, filename)
 
         try:
+            # Extract dpi from writer_kwargs to prevent passing it to Writer constructors
+            dpi = writer_kwargs.pop('dpi', None)
+
             if writer_name == 'pillow':
                 writer = animation.PillowWriter(fps=fps, **writer_kwargs)
             elif writer_name == 'ffmpeg':
@@ -157,7 +164,7 @@ class BaseVisualizer(ABC):
                 logger.warning(f"Unknown animation writer: {writer_name}. Trying default writer.")
                 writer = None # Lets anim.save() choose the default writer (often Pillow if available)
 
-            anim.save(save_path, writer=writer)
+            anim.save(save_path, writer=writer, dpi=dpi)
             logger.info(f"Animation successfully saved to: {save_path}")
         except Exception as e:
             logger.error(f"Error saving animation to {save_path}: {e}", exc_info=True)

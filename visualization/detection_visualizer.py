@@ -7,6 +7,8 @@ This module provides visualization tools for model stealing attack detection.
 import os
 import logging
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 import seaborn as sns
 import torch
@@ -428,59 +430,129 @@ class DetectionVisualizer(BaseVisualizer):
             Path to the saved visualization.
         """
         # Convert to numpy if needed
-        ctp_np = self.to_numpy(cumulative_true_positives)
-        cfp_np = self.to_numpy(cumulative_false_positives)
+        ctp = self.to_numpy(cumulative_true_positives)
+        cfp = self.to_numpy(cumulative_false_positives)
         
-        if (ctp_np.ndim == 0 or ctp_np.size == 0) or \
-           (cfp_np.ndim == 0 or cfp_np.size == 0) or \
-           (len(ctp_np) != len(cfp_np)):
+        if (ctp.ndim == 0 or ctp.size == 0) or \
+           (cfp.ndim == 0 or cfp.size == 0) or \
+           (len(ctp) != len(cfp)):
             raise ValueError("cumulative_true_positives and cumulative_false_positives must be non-empty 1D arrays or lists of the same length.")
         
-        fig, ax = plt.subplots(figsize=kwargs.get('figsize', (12, 7)))
-        timesteps = np.arange(len(ctp_np))
+        timesteps = np.arange(len(ctp))
         
-        ax.plot(timesteps, ctp_np, 
-                label='Cumulative True Positives', 
-                color=kwargs.get('tp_color', 'green'), 
-                linewidth=kwargs.get('linewidth', 2))
+        fix_width = 3.25   # IEEE column width in inches
+        fix_height = 1.5
+        figsize = kwargs.get('figsize', (fix_width, fix_height))
         
-        ax.plot(timesteps, cfp_np,
-                label='Cumulative False Positives',
-                color=kwargs.get('fp_color', 'purple'),
-                linewidth=kwargs.get('linewidth', 2),
-                linestyle=kwargs.get('fp_linestyle', '--'))
+        fig, ax = plt.subplots(figsize=figsize)
+        ax.set_axisbelow(False)
 
-        # Mark actual attack periods with background shading
-        if actual_attack_timesteps:
-            sorted_attacks = sorted(list(set(actual_attack_timesteps)))
-            if sorted_attacks:
-                start_block = sorted_attacks[0]
-                # Ensure legend entry for Attack Period is added only once
-                attack_period_label_added = False
-                for i in range(1, len(sorted_attacks)):
-                    if sorted_attacks[i] != sorted_attacks[i-1] + 1:
-                        current_label = 'Attack Period' if not attack_period_label_added else None
-                        ax.axvspan(start_block, sorted_attacks[i-1] + 1, 
-                                   color='lightcoral', alpha=0.3, 
-                                   label=current_label)
-                        if not attack_period_label_added: attack_period_label_added = True
-                        start_block = sorted_attacks[i]
-                # Shade the last block
-                current_label = 'Attack Period' if not attack_period_label_added else None
-                ax.axvspan(start_block, sorted_attacks[-1] + 1, 
-                           color='lightcoral', alpha=0.3, 
-                           label=current_label)
+        line_tp, = ax.plot(
+            timesteps,
+            ctp,
+            label="Cumulative True Positives",
+            linewidth=1.0,
+            color="green",
+            zorder=3,
+        )
+
+        line_fp, = ax.plot(
+            timesteps,
+            cfp,
+            label="Cumulative False Positives",
+            linewidth=1.0,
+            linestyle="--",
+            color="red",
+            zorder=3,
+        )
+
+        # Y-axis
+        ax.set_ylabel("Cumulative Counts")
+        y_max = max(ctp.max(), cfp.max()) if len(ctp) > 0 and len(cfp) > 0 else 1.0
+        ax.set_ylim(0, y_max * 1.05)
         
-        ax.set_xlabel(f'Query Index (Total {total_queries_in_history})')
-        ax.set_ylabel('Cumulative Counts')
-        ax.set_title(f'Detection Performance Breakdown Over Time for {detection_name}')
-        ax.legend(loc=kwargs.get('legend_loc', 'best'))
-        ax.grid(True, linestyle='--', alpha=0.7)
-        ax.set_xlim(0, total_queries_in_history) 
-        ax.set_ylim(bottom=0) 
+        # Use MaxNLocator for Y-axis to avoid too many ticks
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+
+        # --- Secondary Y-axis for Attack Rate ---
+        # Create binary array of attacks
+        attack_binary = np.zeros(len(timesteps))
+        if actual_attack_timesteps:
+            # Filter timesteps that are within range
+            valid_attacks = [t for t in actual_attack_timesteps if t < len(timesteps)]
+            attack_binary[valid_attacks] = 1.0
+
+        # Calculate sliding window average (Attack Rate)
+        # Smoother window: 2% of total timesteps or at least 1000
+        window_size = max(1000, len(timesteps) // 50) 
+        
+        # Use convolution for moving average
+        if window_size > 0:
+            window = np.ones(int(window_size)) / float(window_size)
+            attack_rate = np.convolve(attack_binary, window, mode='same')
+            
+            # Create twin axis
+            ax2 = ax.twinx()
+            
+            # Use fill_between for a background "density" look
+            # zorder=0 and putting ax underneath or making ax transparent
+            line_rate = ax2.fill_between(
+                timesteps,
+                attack_rate,
+                0,
+                label="Attack Rate",
+                facecolor="lightcoral", 
+                alpha=0.3,
+                edgecolor="none",
+                zorder=0
+            )
+            
+            ax2.set_ylabel("Attack Rate")
+            # Scale Y-axis so the plot only takes up the bottom ~1/4 to 1/3
+            # This makes the "Ausschläge" (peaks) appear smaller
+            y_max_rate = max(attack_rate.max(), 0.001)
+            ax2.set_ylim(0, y_max_rate * 4.0) 
+            
+            ax2.tick_params(axis='y')
+            
+            # Move ax2 behind ax to ensure it's "in the background"
+            ax.set_zorder(ax2.get_zorder() + 1)
+            ax.patch.set_visible(False)
+            
+            # Add to handles for legend (defined later)
+            has_rate = True
+        else:
+            has_rate = False
+
+        # Attack shading removed as requested
+
+        # X-axis limits
+        ax.set_xlim(timesteps.min(), timesteps.max())
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
+        ax.set_xlabel("Query Index")
+
+        # Legend
+        if has_rate:
+            handles = [line_tp, line_fp, line_rate]
+            labels = ["Cum. TP",
+                      "Cum. FP",
+                      "Attack Rate"]
+        else:
+            handles = [line_tp, line_fp]
+            labels = ["Cum. TP",
+                      "Cum. FP"]
+
+        leg = ax.legend(
+            handles=handles,
+            labels=labels,
+            loc="lower right",
+            frameon=False,
+        )
+
+        plt.tight_layout()
         
         if filename is None:
-            filename = f'{detection_name.replace(" ", "_").lower()}_detection_performance_breakdown.png'
+            filename = f'{detection_name.replace(" ", "_").lower()}_detection_performance.png'
         return self.save_plot(fig, filename)
     
     def compare_detection_methods(

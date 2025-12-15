@@ -1067,23 +1067,33 @@ class AttackVisualizer(BaseVisualizer):
         if handles: 
             ax.legend(dict(zip(labels, handles)).values(), dict(zip(labels, handles)).keys(), loc='best', fontsize=10)
 
-        num_animation_frames = query_embedding_for_anim.shape[0]
+        total_queries = query_embedding_for_anim.shape[0]
+        max_anim_frames = 200  # limit frames to avoid memory error
+        
+        if total_queries > max_anim_frames:
+            stride = int(np.ceil(total_queries / max_anim_frames))
+            frame_indices = list(range(0, total_queries, stride))
+            if frame_indices[-1] != total_queries - 1:
+                frame_indices.append(total_queries - 1)
+        else:
+            frame_indices = list(range(total_queries))
 
-        def update_anim(frame_num):
-            current_query_points = query_embedding_for_anim[:frame_num + 1]
+        def update_anim(frame_idx):
+            # frame_idx comes from frame_indices
+            current_query_points = query_embedding_for_anim[:frame_idx + 1]
             attack_points_plot.set_offsets(current_query_points)
             attack_trail_plot.set_data(current_query_points[:,0], current_query_points[:,1])
             
-            if frame_num >= 0 and current_query_points.shape[0] > 0:
+            if frame_idx >= 0 and current_query_points.shape[0] > 0:
                  last_query_highlight.set_offsets(current_query_points[-1,:])
                  last_query_highlight.set_visible(True)
             else:
                  last_query_highlight.set_visible(False)
 
-            ax.set_title(f'{title_base} - Query {frame_num + 1}/{num_animation_frames}', fontsize=14)
+            ax.set_title(f'{title_base} - Query {frame_idx + 1}/{total_queries}', fontsize=14)
             return attack_points_plot, attack_trail_plot, last_query_highlight
         
-        anim = animation.FuncAnimation(fig, update_anim, frames=num_animation_frames,
+        anim = animation.FuncAnimation(fig, update_anim, frames=frame_indices,
                                        interval=frame_interval, blit=True, repeat=False)
         
         
@@ -1093,7 +1103,8 @@ class AttackVisualizer(BaseVisualizer):
                 anim, 
                 f"{base_save_filename}.gif", 
                 writer_name=animation_writer, 
-                fps=calculated_fps
+                fps=calculated_fps,
+                dpi=100  # Reduced DPI for animation to save memory
         )
 
         return final_save_path
